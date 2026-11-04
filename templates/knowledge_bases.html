@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="查看和管理本地 Obsidian 知识库。">
+<title>知识库空间 · 知识库工作台</title>
+<style>
+:root {
+  --canvas:#f3f1e9; --paper:#fbfaf6; --white:#fffefa; --ink:#282c27; --muted:#74776d;
+  --line:#deded2; --forest:#344e3c; --forest-soft:#e4e9de; --moss:#7e8a70;
+  --ochre:#c99d5b; --ochre-soft:#f1e7d3; --warning:#84683e;
+  --s0:0; --s25:2px; --s50:4px; --s75:8px; --s100:12px; --s200:16px;
+  --s300:24px; --s400:32px; --s500:40px; --s600:48px; --s700:64px;
+  --curve:cubic-bezier(.22,1,.36,1);
+}
+* { box-sizing:border-box; }
+html { min-width:320px; background:var(--canvas); }
+body { margin:0; min-height:100vh; color:var(--ink); background:var(--canvas); font-family:Manrope,"Microsoft YaHei UI","PingFang SC",sans-serif; font-size:14px; line-height:1.5; }
+button,a,input { font:inherit; }
+button { color:inherit; }
+a { color:inherit; }
+.app-shell { min-height:100vh; display:grid; grid-template-columns:224px minmax(0,1fr); }
+.rail { display:flex; flex-direction:column; min-height:100vh; padding:var(--s300) var(--s200); background:#ebe9df; border-right:1px solid #d9d8cc; }
+.brand { display:flex; align-items:center; gap:var(--s75); padding:var(--s25) var(--s75) var(--s500); text-decoration:none; }
+.brand-mark { display:grid; place-items:center; width:34px; height:34px; border-radius:10px; color:#f9f7ed; background:var(--forest); font-size:16px; font-weight:700; }
+.brand-name { font-size:14px; font-weight:700; letter-spacing:.02em; }
+.brand-caption { display:block; color:var(--muted); font-size:11px; font-weight:400; }
+.rail-label { padding:0 var(--s75); margin-bottom:var(--s75); color:#8a8b80; font-size:11px; letter-spacing:.1em; text-transform:uppercase; }
+.nav-list { display:grid; gap:var(--s50); }
+.nav-link { display:flex; align-items:center; gap:var(--s75); min-height:40px; padding:0 var(--s100); color:#62685d; text-decoration:none; border-radius:8px; transition:background .25s var(--curve),color .25s var(--curve),transform .5s var(--curve); }
+.nav-link svg { width:16px; height:16px; flex:none; }
+.nav-link:hover { color:var(--forest); background:#f5f3ec; transform:translateX(2px); }
+.nav-link.active { color:var(--forest); background:#f8f7f1; font-weight:650; box-shadow:0 1px 2px rgba(40,44,39,.06); }
+.rail-bottom { margin-top:auto; padding:var(--s200) var(--s75) 0; border-top:1px solid #d8d7cb; color:var(--muted); font-size:11px; }
+.local-state { display:flex; align-items:center; gap:var(--s50); margin-bottom:var(--s50); color:#586c54; font-weight:600; }
+.local-dot { width:7px; height:7px; border-radius:50%; background:#6d8a61; }
+.workspace { min-width:0; padding:var(--s200) clamp(20px,4vw,64px) var(--s700); }
+.topline { display:flex; justify-content:space-between; align-items:center; max-width:1120px; min-height:42px; margin:0 auto var(--s400); color:var(--muted); font-size:12px; }
+.crumb { display:flex; align-items:center; gap:var(--s75); }
+.crumb strong { color:var(--ink); font-weight:600; }
+.top-action { display:flex; align-items:center; gap:var(--s50); color:var(--forest); text-decoration:none; font-weight:650; transition:gap .5s var(--curve); }
+.top-action:hover { gap:var(--s100); }
+.content { max-width:1120px; margin:0 auto; }
+.hero { display:grid; grid-template-columns:minmax(0,1fr) minmax(280px,.82fr); align-items:center; gap:var(--s400); min-height:280px; padding:var(--s400) var(--s500); background:var(--paper); border:1px solid var(--line); border-radius:16px; overflow:hidden; }
+.hero-copy { position:relative; z-index:1; max-width:560px; }
+.eyebrow { display:flex; align-items:center; gap:var(--s75); color:#6f7967; font-size:11px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; }
+.eyebrow::before { content:""; width:22px; height:1px; background:var(--ochre); }
+h1 { max-width:520px; margin:var(--s100) 0 var(--s100); font-size:36px; line-height:1.12; font-weight:650; letter-spacing:-.035em; text-wrap:balance; }
+.hero-copy p { max-width:480px; margin:0; color:var(--muted); font-size:14px; line-height:1.8; text-wrap:pretty; }
+.hero-figure { align-self:stretch; display:grid; place-items:center; min-width:0; }
+.hero-figure img { display:block; width:min(100%,430px); max-height:264px; object-fit:contain; animation:art-arrive .9s var(--curve) both; }
+.hero-figure { position:relative; }
+.hero-figure::after { content:""; position:absolute; width:48px; height:26px; right:7%; bottom:18%; opacity:.7; pointer-events:none; background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='26' viewBox='0 0 48 26' fill='none'%3E%3Cpath d='M2 20c9-13 14 8 24-5S39 6 46 2' stroke='%23b9955d' stroke-width='1.5' stroke-linecap='round' stroke-dasharray='2 4'/%3E%3Ccircle cx='2' cy='20' r='2' fill='%23b9955d'/%3E%3C/svg%3E") center/contain no-repeat; }
+.hero-footer { display:flex; align-items:center; gap:var(--s100); margin-top:var(--s300); color:#73766c; font-size:11px; }
+.hero-footer .line { width:30px; height:1px; background:#c7c5b8; }
+.prototype-tag { padding:4px 8px; border:1px solid #ded0b3; border-radius:999px; color:#806744; background:#f7f1e5; letter-spacing:.01em; }
+.library-head { display:flex; align-items:flex-end; justify-content:space-between; gap:var(--s200); margin:var(--s500) 0 var(--s200); }
+.section-kicker { display:block; margin-bottom:var(--s50); color:#8a8b80; font-size:11px; letter-spacing:.1em; text-transform:uppercase; }
+h2 { margin:0; font-size:24px; line-height:1.3; font-weight:650; letter-spacing:-.02em; }
+.library-sub { margin:var(--s50) 0 0; color:var(--muted); font-size:12px; }
+.library-count { color:var(--muted); font-size:12px; white-space:nowrap; }
+.library-count strong { color:var(--ink); font-size:14px; }
+.vault-row { display:grid; grid-template-columns:52px minmax(0,1fr) auto; align-items:center; gap:var(--s200); padding:var(--s300); background:var(--white); border:1px solid var(--line); border-radius:12px; transition:transform .5s var(--curve),box-shadow .5s var(--curve),border-color .3s var(--curve); animation:row-arrive .6s var(--curve) .08s both; }
+.vault-row:hover { transform:translateY(-3px); border-color:#c4cbbb; box-shadow:0 12px 26px rgba(43,52,41,.07); }
+.vault-index { display:grid; place-items:center; width:48px; height:48px; border-radius:12px; color:var(--forest); background:var(--forest-soft); font-family:Georgia,serif; font-size:18px; }
+.vault-main { min-width:0; }
+.vault-title-line { display:flex; align-items:center; flex-wrap:wrap; gap:var(--s75); }
+.vault-title { margin:0; font-size:17px; font-weight:650; }
+.current-label { display:inline-flex; align-items:center; gap:var(--s50); padding:3px 8px; border-radius:999px; color:#4d6a49; background:#edf0e6; font-size:10px; font-weight:650; }
+.current-label::before { content:""; width:6px; height:6px; border-radius:50%; background:#728a62; }
+.vault-path { overflow:hidden; margin:var(--s50) 0 0; color:var(--muted); font-family:"Aptos Mono","Cascadia Code",monospace; font-size:11px; text-overflow:ellipsis; white-space:nowrap; }
+.vault-meta { display:flex; flex-wrap:wrap; gap:var(--s200); margin-top:var(--s100); color:#777a71; font-size:11px; }
+.vault-meta b { color:#333830; font-size:12px; font-weight:650; }
+.vault-side { display:flex; flex-direction:column; align-items:flex-end; gap:var(--s100); }
+.index-state { display:flex; align-items:center; gap:var(--s50); color:#58704f; font-size:11px; white-space:nowrap; }
+.index-state svg { width:14px; height:14px; }
+.vault-link { display:inline-flex; align-items:center; gap:var(--s50); color:#73766c; text-decoration:none; font-size:11px; transition:color .25s var(--curve),gap .5s var(--curve); }
+.vault-link:hover { gap:var(--s75); color:var(--forest); }
+.add-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:var(--s200); width:100%; margin-top:var(--s100); padding:var(--s200) var(--s300); border:1px dashed #c6c7b9; border-radius:12px; text-align:left; background:transparent; cursor:pointer; transition:background .3s var(--curve),border-color .3s var(--curve),transform .5s var(--curve); animation:row-arrive .6s var(--curve) .18s both; }
+.add-row:hover { border-color:#87967d; background:#f8f7f0; transform:translateY(-2px); }
+.add-left { display:flex; align-items:center; gap:var(--s100); min-width:0; }
+.add-mark { display:grid; place-items:center; width:36px; height:36px; flex:none; border:1px solid #d6d7ca; border-radius:10px; color:var(--forest); background:var(--paper); font-size:20px; transition:transform .5s var(--curve),background .3s var(--curve); }
+.add-row:hover .add-mark { transform:rotate(90deg); background:#edf0e6; }
+.add-title { display:block; font-size:13px; font-weight:650; }
+.add-hint { display:block; margin-top:2px; color:var(--muted); font-size:11px; }
+.add-arrow { color:#7f8577; font-size:19px; transition:transform .5s var(--curve),color .3s var(--curve); }
+.add-row:hover .add-arrow { color:var(--forest); transform:translateX(4px); }
+.bottom-note { display:flex; align-items:flex-start; gap:var(--s100); max-width:780px; margin-top:var(--s300); color:#77796f; font-size:11px; line-height:1.7; }
+.bottom-note svg { width:15px; height:15px; flex:none; margin-top:2px; color:#9a865f; }
+.bottom-note p { margin:0; }
+.sketch-note { position:relative; display:grid; grid-template-columns:minmax(0,1fr) 220px; align-items:center; gap:var(--s300); min-height:150px; margin-top:var(--s400); padding:var(--s200) var(--s300); overflow:hidden; border:1px solid #e1dfd2; border-radius:12px; background:#f8f6ed; }
+.sketch-note::before { content:""; position:absolute; left:22px; top:18px; width:31px; height:16px; opacity:.75; background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='31' height='16' viewBox='0 0 31 16' fill='none'%3E%3Cpath d='M1 13C7 2 12 16 18 7s8-5 12-6' stroke='%237e8a70' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") center/contain no-repeat; }
+.sketch-copy { padding-left:var(--s400); }
+.sketch-kicker { color:#7b806e; font-size:10px; font-weight:700; letter-spacing:.12em; }
+.sketch-copy h3 { margin:var(--s50) 0; font-size:16px; font-weight:650; }
+.sketch-copy p { max-width:520px; margin:0; color:var(--muted); font-size:12px; line-height:1.75; }
+.sketch-image { display:block; width:100%; max-height:128px; object-fit:contain; mix-blend-mode:multiply; animation:art-arrive .85s var(--curve) .12s both; }
+.overlay { position:fixed; inset:0; z-index:5; display:grid; place-items:center; padding:var(--s200); background:rgba(37,42,36,.30); opacity:0; visibility:hidden; transition:opacity .3s var(--curve),visibility .3s; }
+.overlay.open { opacity:1; visibility:visible; }
+.dialog { width:min(680px,100%); max-height:90vh; overflow:auto; padding:var(--s300); border:1px solid #e0ded2; border-radius:16px; background:var(--paper); box-shadow:0 24px 64px rgba(35,42,33,.2); transform:translateY(12px) scale(.985); opacity:0; transition:transform .5s var(--curve),opacity .3s var(--curve); }
+.overlay.open .dialog { transform:translateY(0) scale(1); opacity:1; }
+.dialog-head { display:flex; justify-content:space-between; align-items:flex-start; gap:var(--s200); }
+.dialog-head h2 { font-size:20px; }
+.dialog-head p { margin:var(--s50) 0 0; color:var(--muted); font-size:12px; }
+.close { display:grid; place-items:center; width:32px; height:32px; border:1px solid transparent; border-radius:8px; color:#77796f; background:transparent; font-size:20px; cursor:pointer; transition:background .25s var(--curve),transform .5s var(--curve); }
+.close:hover { background:#efeee6; transform:rotate(90deg); }
+.folder-pick { display:grid; place-items:center; min-height:144px; margin-top:var(--s300); padding:var(--s200); border:1px dashed #bfc5b5; border-radius:12px; text-align:center; background:#f5f4ed; cursor:pointer; transition:background .3s var(--curve),border-color .3s var(--curve); }
+.folder-pick:hover,.folder-pick.dragover { border-color:#788a6f; background:#eef0e6; }
+.folder-pick svg { width:28px; height:28px; color:#617658; }
+.folder-pick strong { display:block; margin-top:var(--s75); font-size:13px; }
+.folder-pick small { display:block; margin-top:var(--s50); color:var(--muted); font-size:11px; }
+.drop-caption { margin:var(--s75) 0 0; color:var(--muted); font-size:11px; text-align:center; }
+.import-summary { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--s75); margin:var(--s100) 0; }
+.import-stat { padding:var(--s100); border:1px solid #e2e2d7; border-radius:8px; background:#fffefa; color:var(--muted); font-size:11px; }
+.import-stat b { display:block; color:var(--ink); font-size:14px; }
+.chunk-settings { margin-top:var(--s200); padding:var(--s200); border:1px solid #e2e2d7; border-radius:10px; background:#f8f7f1; }
+.chunk-settings h3 { margin:0; font-size:13px; font-weight:650; }
+.chunk-settings > p { margin:var(--s50) 0 var(--s100); color:var(--muted); font-size:11px; line-height:1.65; }
+.chunk-fields { display:grid; grid-template-columns:1.2fr .8fr; gap:var(--s100); }
+.chunk-field label { display:block; margin-bottom:var(--s50); color:#666b60; font-size:11px; }
+.chunk-field select { width:100%; min-height:38px; padding:0 var(--s100); border:1px solid #deded2; border-radius:8px; color:var(--ink); background:#fffefa; }
+.chunk-hint { margin-top:var(--s50); color:#818379; font-size:10px; line-height:1.5; }
+.progress-state { display:none; margin-top:var(--s100); padding:var(--s100); border-radius:8px; color:#415c41; background:#eaf0e5; font-size:12px; }
+.progress-state.show { display:block; }
+.error-state { color:#7d493d; background:#f4e9e4; }
+.vault-row[data-status="failed"] { border-color:#d8b8aa; }
+.vault-row[data-status="indexing"],.vault-row[data-status="queued"] { border-color:#c7c9a7; }
+.vault-format { display:inline-flex; align-items:center; margin-top:var(--s75); padding:2px 7px; border:1px solid #e3e0d3; border-radius:999px; color:#69765f; font-size:10px; }
+.link-audit { margin-top:var(--s100); border-top:1px solid #eeede5; color:#687064; font-size:11px; }
+.link-audit summary { width:fit-content; padding:var(--s75) 0 0; color:#5f7258; cursor:pointer; list-style-position:inside; }
+.link-audit-stats { display:flex; flex-wrap:wrap; gap:var(--s75) var(--s200); padding:var(--s75) 0 var(--s25); }
+.link-audit-stats b { color:#343a32; font-weight:650; }
+.link-audit-help { margin:0 0 var(--s75); color:#85877d; font-size:10px; }
+.vault-warning { margin:var(--s75) 0 0; color:#885342; font-size:11px; }
+.picked-state { min-height:28px; padding-top:var(--s100); color:#536e4f; font-size:12px; }
+.path-panel { margin-top:var(--s200); padding:var(--s100) var(--s200); border:1px solid #e1e0d5; border-radius:9px; background:#fffefa; color:#63675e; font-size:12px; }
+.path-panel summary { cursor:pointer; font-weight:600; }
+.path-row { display:flex; gap:var(--s75); margin-top:var(--s100); }
+.path-row input { min-width:0; flex:1; height:36px; padding:0 var(--s100); border:1px solid #d7d8cc; border-radius:7px; background:white; }
+.path-row .button-quiet { white-space:nowrap; }
+.notice { margin-top:var(--s100); padding:var(--s100); border-radius:8px; color:#756240; background:#f2ecde; font-size:11px; line-height:1.7; }
+.dialog-actions { display:flex; justify-content:flex-end; gap:var(--s75); margin-top:var(--s200); }
+.button-quiet,.button-main { min-height:36px; padding:0 var(--s100); border:1px solid #d7d8cc; border-radius:8px; cursor:pointer; transition:transform .5s var(--curve),background .25s var(--curve),border-color .25s var(--curve); }
+.button-quiet { background:transparent; }
+.button-quiet:hover { background:#eeede5; }
+.button-main { border-color:var(--forest); color:#fbfaf6; background:var(--forest); font-weight:650; }
+.button-main:hover:not(:disabled) { transform:translateY(-1px); background:#293f30; }
+.button-main:disabled { color:#9a9b90; background:#e7e6dd; border-color:#e7e6dd; cursor:not-allowed; }
+.inline-message { display:none; margin-top:var(--s100); padding:var(--s100); border-radius:8px; color:#715b38; background:#f2ecde; font-size:12px; }
+.inline-message.show { display:block; animation:row-arrive .4s var(--curve) both; }
+.skip { position:absolute; left:-9999px; top:var(--s50); z-index:8; padding:var(--s75) var(--s100); color:white; background:var(--forest); border-radius:8px; }
+.skip:focus { left:var(--s100); }
+:focus-visible { outline:2px solid #9b7643; outline-offset:3px; }
+@keyframes row-arrive { from { opacity:0; transform:translateY(12px); } to { opacity:1; transform:translateY(0); } }
+@keyframes art-arrive { from { opacity:0; transform:translateY(14px) rotate(-2deg); } to { opacity:1; transform:translateY(0) rotate(0); } }
+@media (max-width:900px) { .app-shell { grid-template-columns:72px minmax(0,1fr); } .rail { padding:var(--s200) var(--s100); align-items:center; } .brand { padding:var(--s50) 0 var(--s400); } .brand-copy,.rail-label,.nav-text,.rail-bottom p { display:none; } .nav-link { justify-content:center; width:44px; padding:0; font-size:0; } .nav-link svg { width:18px; height:18px; } .rail-bottom { width:100%; padding:var(--s200) 0 0; text-align:center; } .local-state { justify-content:center; font-size:0; } .hero { padding:var(--s300); grid-template-columns:minmax(0,1fr) minmax(210px,.65fr); } .workspace { padding-inline:var(--s300); } }
+@media (max-width:620px) { .app-shell { display:block; } .rail { position:sticky; top:0; z-index:3; min-height:unset; height:56px; flex-direction:row; justify-content:space-between; padding:0 var(--s100); border-right:0; border-bottom:1px solid #d9d8cc; } .brand { padding:0; } .brand-mark { width:30px; height:30px; } .brand-copy { display:block; } .brand-caption { display:none; } .rail-label,.rail-bottom { display:none; } .nav-list { display:flex; gap:var(--s50); } .nav-link { width:auto; min-height:34px; padding:0 var(--s75); font-size:11px; } .nav-link svg { display:none; } .workspace { padding:var(--s100) var(--s100) var(--s500); } .topline { margin-bottom:var(--s200); } .hero { grid-template-columns:1fr; gap:var(--s100); min-height:unset; padding:var(--s300) var(--s200); } h1 { font-size:30px; } .hero-figure { min-height:170px; max-height:190px; } .hero-figure img { max-height:190px; } .hero-footer { flex-wrap:wrap; } .library-head { align-items:flex-start; flex-direction:column; margin-top:var(--s400); } .vault-row { grid-template-columns:40px minmax(0,1fr); gap:var(--s100); padding:var(--s200); } .vault-index { width:38px; height:38px; } .vault-side { grid-column:2; align-items:flex-start; flex-direction:row; justify-content:space-between; padding-top:var(--s100); border-top:1px solid #ecebe3; } .vault-meta { gap:var(--s50) var(--s100); } .add-row { padding:var(--s100); } .add-hint { max-width:230px; } .prototype-tag { font-size:10px; } .sketch-note { grid-template-columns:1fr; gap:var(--s100); padding:var(--s200); } .sketch-copy { padding-left:var(--s300); } .sketch-image { width:min(100%,250px); max-height:125px; justify-self:center; } }
+@media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation:none !important; transition:opacity .2s ease !important; scroll-behavior:auto !important; } }
+@media (max-width:620px) { .chunk-fields { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">跳到主要内容</a>
+<div class="app-shell">
+  <aside class="rail">
+    <a class="brand" href="/" aria-label="知识库工作台首页">
+      <span class="brand-mark">知</span><span class="brand-copy"><span class="brand-name">知识库工作台</span><span class="brand-caption">本地笔记检索</span></span>
+    </a>
+    <span class="rail-label">工作区</span>
+    <nav class="nav-list" aria-label="主导航">
+      <a class="nav-link" href="/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10.8" cy="10.8" r="6.6"/><path d="m16 16 4.4 4.4"/></svg><span class="nav-text">检索</span></a>
+      <a class="nav-link active" href="/knowledge-bases" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5.5c0-1.1.9-2 2-2h5.2c.7 0 1.3.3 1.7.8l.8 1h4.3c1.1 0 2 .9 2 2v10.2c0 1.1-.9 2-2 2H6c-1.1 0-2-.9-2-2V5.5Z"/><path d="M4.2 9h15.4"/></svg><span class="nav-text">知识库</span></a>
+    </nav>
+    <div class="rail-bottom"><div class="local-state"><span class="local-dot"></span>本地索引</div><p>笔记保留在原文件夹</p></div>
+  </aside>
+
+  <main class="workspace" id="main">
+    <div class="topline"><div class="crumb"><span>工作区</span><span>／</span><strong>知识库</strong></div><a class="top-action" href="/">返回检索 <span aria-hidden="true">↗</span></a></div>
+    <div class="content">
+      <section class="hero" aria-labelledby="pageTitle">
+        <div class="hero-copy">
+          <span class="eyebrow">YOUR NOTES, IN THEIR PLACE</span>
+          <h1 id="pageTitle">笔记各有归处，<br>检索范围一目了然。</h1>
+          <p>把已有的 Obsidian 笔记库放进工作区。原始笔记留在自己的文件夹，检索时再选择要查看的库。</p>
+          <div class="hero-footer"><span class="prototype-tag">界面原型</span><span class="line"></span><span>本地文件 · 原文不搬动</span></div>
+        </div>
+        <div class="hero-figure"><img src="{{ url_for('static', filename='vault-map.svg') }}" alt="几页 Obsidian 笔记通过知识链接彼此连接" fetchpriority="high"></div>
+      </section>
+      <section aria-labelledby="vaultHeading">
+        <div class="library-head">
+          <div><span class="section-kicker">01 / YOUR LIBRARY</span><h2 id="vaultHeading">我的知识库</h2><p class="library-sub">查看已登记笔记库的位置、格式识别与索引状态</p></div>
+          <div class="library-count"><strong>{{ vaults|length }}</strong> 个知识库</div>
+        </div>
+        {% for vault in vaults %}
+        <article class="vault-row" data-status="{{ vault.status }}">
+          <div class="vault-index" aria-hidden="true">{{ "%02d"|format(loop.index) }}</div>
+          <div class="vault-main">
+            <div class="vault-title-line"><h3 class="vault-title">{{ vault.name }}</h3>{% if vault.is_primary %}<span class="current-label">当前主库</span>{% endif %}</div>
+            <p class="vault-path" title="{{ vault.path }}">{{ vault.path }}</p>
+            <div class="vault-meta"><span><b>{{ vault.note_count }}</b> 篇 Markdown 笔记</span><span><b>{{ vault.chunk_count }}</b> 个索引片段</span><span>{{ vault.source_mode }}</span></div>
+            <span class="vault-format">{{ vault.format }}</span>
+            {% if vault.wikilink_count is not none %}
+            <details class="link-audit">
+              <summary>链接检查 · {{ vault.wikilink_count }} 条双链引用</summary>
+              <div class="link-audit-stats"><span><b>{{ vault.resolved_links or 0 }}</b> 条已找到目标</span><span><b>{{ vault.broken_links or 0 }}</b> 条未找到目标</span></div>
+              <p class="link-audit-help">“未找到目标”表示链接写在笔记中，但当前知识库里没有匹配到对应笔记。</p>
+            </details>
+            {% endif %}
+            {% if vault.error %}<p class="vault-warning">索引失败：{{ vault.error }}</p>{% endif %}
+          </div>
+          <div class="vault-side"><span class="index-state">{{ vault.status_label }}</span></div>
+        </article>
+        {% endfor %}
+
+        <button class="add-row" id="openAdd" type="button">
+          <span class="add-left"><span class="add-mark" aria-hidden="true">＋</span><span><span class="add-title">添加本机知识库</span><span class="add-hint">选择原文件夹直接索引；不上传、不复制、不改写笔记</span></span></span>
+          <span class="add-arrow" aria-hidden="true">→</span>
+        </button>
+        <div class="bottom-note"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.2" stroke="currentColor"/><path d="M8 7v4M8 4.8h.01" stroke="currentColor" stroke-linecap="round"/></svg><p>本机文件夹由本机 Flask 服务直接只读扫描。原始笔记不会上传或复制；SQLite 与向量索引保存在系统用户数据目录，不写入知识库原目录或 GitHub 项目目录。</p></div>
+      </section>
+      <aside class="sketch-note" aria-label="笔记连接示意">
+        <div class="sketch-copy"><span class="sketch-kicker">A NOTE ABOUT LINKS</span><h3>笔记之间，也有自己的路径。</h3><p>Obsidian 双向链接把分散的想法串在一起。检索时，除了找到原文，也能顺着相关主题继续探索。</p></div>
+        <img class="sketch-image" src="{{ url_for('static', filename='knowledge-network-notebooks.png') }}" alt="笔记本和索引卡由知识网络连在一起" loading="lazy">
+      </aside>
+    </div>
+  </main>
+</div>
+
+<div class="overlay" id="addOverlay" aria-hidden="true">
+  <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle">
+    <div class="dialog-head"><div><span class="section-kicker">LOCAL KNOWLEDGE BASE</span><h2 id="dialogTitle">选择本机知识库</h2><p>直接索引你电脑上的原始文件夹，笔记留在原位置。</p></div><button class="close" id="closeDialog" type="button" aria-label="关闭">×</button></div>
+    <div class="folder-pick"><span><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 7.5c0-1 .8-1.8 1.8-1.8h6.4l2.1 2.2h9.9c1 0 1.8.8 1.8 1.8v11.1c0 1-.8 1.8-1.8 1.8H4.8c-1 0-1.8-.8-1.8-1.8V7.5Z"/><path d="M3.4 11h21.2"/></svg><strong>选择一个本机文件夹</strong><small>只读扫描 .md / .markdown；不会复制原文或附件</small></span><button class="button-main" id="chooseLocalFolder" type="button">浏览并建立索引</button></div>
+    <div class="picked-state" id="pickedState" aria-live="polite">索引数据库和向量会保存在本机用户数据目录，与项目文件分开。</div>
+    <div class="chunk-settings">
+      <h3>切片与向量索引</h3>
+      <p>先把笔记整理成检索片段，再为片段建立本地语义索引。原文不会被改动。</p>
+      <div class="chunk-fields">
+        <div class="chunk-field"><label for="chunkStrategy">切片方式</label><select id="chunkStrategy"><option value="auto">自动结构切片（推荐）</option><option value="heading">按标题分片</option></select><div class="chunk-hint">自动方式保留短笔记整页；长笔记按标题、段落和列表拆分。按标题方式会更细地拆开带标题的短笔记。</div></div>
+        <div class="chunk-field"><label for="chunkSize">目标片段大小</label><select id="chunkSize"><option value="600">约 600 字</option><option value="800" selected>约 800 字（推荐）</option><option value="1000">约 1,000 字</option><option value="1200">约 1,200 字</option></select><div class="chunk-hint">这是目标长度，不会从句子中间截断；表格、列表会尽量保持完整。</div></div>
+      </div>
+      <div class="chunk-hint">当前使用本地中文向量模型。切片重叠暂时关闭，避免重复片段影响检索排序。</div>
+    </div>
+    <details class="path-panel"><summary>目录选择框无法打开？粘贴完整路径</summary><div class="path-row"><input id="sourcePath" type="text" placeholder="例如 E:\Obsidian Vault\我的Wiki"><button class="button-quiet" id="indexLocalPath" type="button">索引此目录</button></div></details>
+    <div class="notice">格式检测和双链解析在索引过程中完成。建议选择知识库根目录；.obsidian、.git、data 和回收站目录会跳过。大型知识库会花较长时间建立向量索引；原始文件不会被复制，索引数据另存于本机用户数据目录。</div>
+    <div class="inline-message" id="inlineMessage" role="status"></div>
+    <div class="progress-state" id="progressState" aria-live="polite"></div>
+    <div class="dialog-actions"><button class="button-quiet" id="cancelDialog" type="button">返回</button></div>
+  </section>
+</div>
+<script>
+const overlay=document.getElementById("addOverlay");
+const pathInput=document.getElementById("sourcePath");
+const pickedState=document.getElementById("pickedState");
+const inlineMessage=document.getElementById("inlineMessage");
+const progressState=document.getElementById("progressState");
+const chooseButton=document.getElementById("chooseLocalFolder");
+let busy=false;
+function openDialog(){overlay.classList.add("open");overlay.setAttribute("aria-hidden","false");chooseButton.focus();}
+function closeDialog(){if(busy)return;overlay.classList.remove("open");overlay.setAttribute("aria-hidden","true");inlineMessage.textContent="";inlineMessage.classList.remove("show","error-state");progressState.classList.remove("show");document.getElementById("openAdd").focus();}
+function showMessage(text,error=false){inlineMessage.textContent=text;inlineMessage.classList.add("show");inlineMessage.classList.toggle("error-state",error);}
+document.getElementById("openAdd").addEventListener("click",openDialog);
+document.getElementById("closeDialog").addEventListener("click",closeDialog);
+document.getElementById("cancelDialog").addEventListener("click",closeDialog);
+overlay.addEventListener("click",e=>{if(e.target===overlay)closeDialog();});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&overlay.classList.contains("open"))closeDialog();});
+async function waitForJob(id){
+  const deadline=Date.now()+30*60*1000;
+  while(Date.now()<deadline){
+    const response=await fetch(`/api/knowledge-bases/${encodeURIComponent(id)}/job`);
+    const data=await response.json();
+    if(!response.ok)throw new Error(data.error||"读取索引状态失败");
+    progressState.textContent=data.job.progress||"正在建立索引…";
+    if(data.job.status==="ready"||data.job.status==="partial"){
+      if(data.job.status==="partial")progressState.textContent="全文索引已建成，部分语义索引未完成；正在刷新状态…";
+      else progressState.textContent="索引完成，正在刷新知识库列表…";
+      setTimeout(()=>window.location.href=`/knowledge-bases?indexed=${Date.now()}`,1000);return;
+    }
+    if(data.job.status==="failed")throw new Error(data.job.error||"索引失败");
+    await new Promise(resolve=>setTimeout(resolve,1200));
+  }
+  throw new Error("索引仍可能在后台运行，请刷新页面查看状态。");
+}
+async function indexLocalPath(path){
+  if(!path||busy)return;
+  busy=true;chooseButton.disabled=true;document.getElementById("indexLocalPath").disabled=true;
+  pickedState.textContent=`已选择本机目录：${path}`;
+  progressState.classList.add("show");progressState.textContent="正在只读检查目录…";
+  inlineMessage.classList.remove("show");
+  try{
+    const chunking_config={strategy:document.getElementById("chunkStrategy").value,target_chars:Number(document.getElementById("chunkSize").value)};
+    const response=await fetch("/api/knowledge-bases",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({source_path:path,chunking_config})});
+    const data=await response.json();if(!response.ok)throw new Error(data.error||"目录登记失败");
+    progressState.textContent="已登记原始路径，正在解析 Markdown 和双链…";
+    await waitForJob(data.knowledge_base.id);
+  }catch(error){busy=false;chooseButton.disabled=false;document.getElementById("indexLocalPath").disabled=false;progressState.classList.remove("show");showMessage(error.message||String(error),true);}
+}
+chooseButton.addEventListener("click",async()=>{
+  try{
+    let path="";
+    if(window.api?.settings?.chooseVault){path=await window.api.settings.chooseVault();}
+    else{
+      const response=await fetch("/api/knowledge-bases/choose-folder",{method:"POST"});
+      const data=await response.json();if(!response.ok)throw new Error(data.error||"无法打开本机目录选择框");
+      path=data.path||"";
+    }
+    if(path){pathInput.value=path;await indexLocalPath(path);}
+  }catch(error){document.querySelector(".path-panel").open=true;showMessage(error.message||String(error),true);}
+});
+document.getElementById("indexLocalPath").addEventListener("click",()=>indexLocalPath(pathInput.value.trim()));
+</script>
+</body>
+</html>
+

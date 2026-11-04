@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 430" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">笔记之间的连接</title>
+  <desc id="desc">几页笔记以线条和节点相连的手绘风格插画</desc>
+  <path d="M75 205c45-32 60 8 103-9m284-19c43-12 52 25 91 10M111 326c31-26 51-8 78-20m248-98c24-30 51-25 75-42" stroke="#9AA891" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 8"/>
+  <circle cx="75" cy="205" r="8" fill="#F1E7D1" stroke="#6C806A" stroke-width="2"/>
+  <circle cx="465" cy="177" r="7" fill="#D8A95E"/>
+  <circle cx="111" cy="326" r="6" fill="#D8A95E"/>
+  <circle cx="512" cy="333" r="8" fill="#F1E7D1" stroke="#6C806A" stroke-width="2"/>
+  <path d="M470 196c25 26 27 58 42 124" stroke="#9AA891" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 8"/>
+  <g transform="rotate(5 336 225)">
+    <rect x="191" y="75" width="286" height="305" rx="12" fill="#D8D4C8" opacity=".45"/>
+    <rect x="180" y="64" width="286" height="305" rx="12" fill="#E4E8DD" stroke="#C9D1C4" stroke-width="2"/>
+    <path d="M206 111h88" stroke="#60775F" stroke-width="7" stroke-linecap="round"/>
+    <path d="M206 132h198M206 145h171M206 188h220M206 202h205M206 216h176M206 258h215M206 272h186M206 286h204M206 327h109" stroke="#B3BCAE" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="427" cy="111" r="12" fill="#D8A95E"/>
+    <path d="m421 111 4 4 8-9" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="206" y="163" width="86" height="12" rx="6" fill="#E6D2AA"/>
+    <rect x="206" y="300" width="121" height="12" rx="6" fill="#D7E1D5"/>
+  </g>
+  <g transform="rotate(-8 246 218)">
+    <rect x="121" y="123" width="235" height="272" rx="12" fill="#D8D4C8" opacity=".4"/>
+    <rect x="110" y="112" width="235" height="272" rx="12" fill="#FFFDF7" stroke="#DDD8CA" stroke-width="2"/>
+    <path d="M137 151h90" stroke="#344E3C" stroke-width="7" stroke-linecap="round"/>
+    <path d="M137 175h167M137 188h150M137 231h176M137 245h145M137 259h166M137 303h154M137 317h177M137 331h130" stroke="#D4D2C8" stroke-width="3" stroke-linecap="round"/>
+    <rect x="137" y="204" width="66" height="12" rx="6" fill="#F0E5CC"/>
+    <path d="m291 146 6 12 13 2-9 9 2 13-12-6-11 6 2-13-9-9 13-2 5-12Z" fill="#D8A95E"/>
+  </g>
+  <g transform="rotate(4 489 284)">
+    <rect x="446" y="239" width="112" height="90" rx="10" fill="#344E3C"/>
+    <path d="M464 263h47M464 276h71M464 289h58M464 307h31" stroke="#D8E0D4" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="535" cy="255" r="5" fill="#D8A95E"/>
+  </g>
+  <path d="M101 89c13-11 24-8 35 2m365 30c8-10 17-12 28-7" stroke="#8B977F" stroke-width="2" stroke-linecap="round"/>
+</svg>

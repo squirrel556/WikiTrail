@@ -1,0 +1,1292 @@
+<!DOCTYPE html>
+<!-- ============== 模块名称：index.html（知识库检索系统可视化界面）==============
+     本文件是可视化界面的单页前端，纯 HTML + CSS + 原生 JavaScript，
+     不依赖任何前端框架，直接由 kb_web.py（Flask）渲染。
+     界面只有两个明确入口（对应产品需求「产品结构」）：
+       1. RAG 检索 —— 全文 + 向量两路召回 -> 融合去重排序 -> 回答模型基于证据作答（/api/rag）；
+       2. LLM Wiki —— Wiki 目录选页 -> 读取正文 -> LingDT 决策按需沿双链扩展 -> 回答（/api/wiki）。
+     页面结构自上而下分为四块：
+       1. 顶栏 —— 系统名称与只读声明；
+       2. 左栏 —— 入口切换 + 问题输入 + 各入口专属参数（RAG 调参面板 / Wiki 流程上限）；
+       3. 右栏 —— 流程概览、回答、引用来源、证据卡片、可折叠检索轨迹（默认折叠）；
+       4. 脚本区 —— 调用 kb_web.py 的 JSON 接口并把结果渲染成卡片。
+     全程只读，界面只展示检索结果，不提供任何写回知识库的入口。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>知识库检索系统</title>
+<style>
+/* ============== 样式：全局变量与基础布局 ==============
+   用 CSS 自定义属性（--开头的变量）集中管理配色，方便统一调整视觉风格 */
+:root {
+    /* 主色：沉稳的靛蓝，用于按钮、标签、强调文字 */
+    --c-primary: #3f51b5;
+    --c-primary-light: #e8eaf6;
+    --c-bg: #f5f6fa;         /* 页面底色：浅灰白 */
+    --c-card: #ffffff;       /* 卡片底色：纯白 */
+    --c-border: #dcdfe6;     /* 边框浅灰 */
+    --c-text: #2c3e50;       /* 正文深灰蓝 */
+    --c-text-sub: #7f8c8d;   /* 次要文字灰 */
+    --c-ok: #27ae60;         /* 成功/直接命中绿 */
+    --c-warn: #e67e22;       /* 扩展/提示橙 */
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+    font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+    background: var(--c-bg); color: var(--c-text); font-size: 14px;
+}
+
+/* ============== 样式：顶栏 ============== */
+.topbar {
+    background: var(--c-primary); color: #fff; padding: 14px 24px;
+}
+.topbar h1 { font-size: 18px; font-weight: 600; }
+.topbar .sub { font-size: 12px; opacity: 0.85; margin-top: 2px; }
+
+/* ============== 样式：主体两栏布局（左：检索配置，右：结果）============== */
+.layout { display: flex; gap: 16px; padding: 16px 24px; align-items: flex-start; }
+.sidebar { width: 320px; flex-shrink: 0; position: sticky; top: 16px; }
+.main { flex: 1; min-width: 0; }
+
+/* ============== 样式：卡片通用 ============== */
+.card {
+    background: var(--c-card); border: 1px solid var(--c-border);
+    border-radius: 8px; padding: 14px 16px; margin-bottom: 14px;
+}
+.card h2 { font-size: 14px; margin-bottom: 10px; color: var(--c-primary); }
+
+/* ============== 样式：入口切换标签页（RAG 检索 / LLM Wiki）============== */
+.tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+.tab-btn {
+    flex: 1; padding: 8px 0; border: 1px solid var(--c-border); border-radius: 6px;
+    background: #fff; cursor: pointer; font-size: 13px; text-align: center;
+}
+.tab-btn.active { background: var(--c-primary); color: #fff; border-color: var(--c-primary); }
+
+/* ============== 样式：输入控件 ============== */
+label { display: block; font-size: 12px; color: var(--c-text-sub); margin: 8px 0 3px; }
+textarea, input[type="text"], input[type="number"], select {
+    width: 100%; padding: 7px 9px; border: 1px solid var(--c-border);
+    border-radius: 6px; font-size: 13px; font-family: inherit;
+}
+textarea { resize: vertical; min-height: 60px; }
+.row2 { display: flex; gap: 8px; }
+.row2 > div { flex: 1; }
+.rag-methods { display: grid; gap: 7px; margin: 5px 0 10px; }
+.rag-methods > label { display: grid; grid-template-columns: 16px auto; column-gap: 7px; align-items: center; margin: 0; color: var(--c-text); }
+.rag-methods input { grid-row: span 2; }
+.rag-methods small { grid-column: 2; color: var(--c-text-sub); font-size: 11px; }
+.rag-weights { margin-top: 10px; padding: 9px 10px; border: 1px solid var(--c-border); border-radius: 7px; background: #fbfcfb; }
+.rag-weights .tune-head { display:flex; justify-content:space-between; font-size:12px; color:var(--c-text); }
+.weight-row { margin-top: 7px; }
+.weight-row label { display:flex; justify-content:space-between; margin:0; font-size:12px; }
+.weight-row input { width:100%; }
+.rag-weights > small { display:block; color:var(--c-text-sub); font-size:10px; line-height:1.6; margin-top:4px; }
+
+/* 入口专属参数区的说明文字（mode-note = 模式说明） */
+.mode-note {
+    font-size: 11px; color: var(--c-text-sub); line-height: 1.7;
+    background: #f8f9fa; border-radius: 6px; padding: 8px 10px; margin-top: 10px;
+}
+
+.run-btn {
+    width: 100%; margin-top: 12px; padding: 10px 0; border: none; border-radius: 6px;
+    background: var(--c-primary); color: #fff; font-size: 14px; cursor: pointer;
+}
+.run-btn:disabled { background: #9fa8da; cursor: wait; }
+
+/* ============== 样式：调参面板（可折叠 details 元素）============== */
+details.tuning { margin-top: 12px; border: 1px dashed var(--c-border); border-radius: 6px; padding: 8px 10px; }
+details.tuning summary { cursor: pointer; font-size: 13px; color: var(--c-primary); }
+.tune-item { margin: 10px 0 2px; }
+.tune-item .tune-head {
+    display: flex; justify-content: space-between; align-items: center; font-size: 12px;
+}
+.tune-item .tune-name { color: var(--c-text-sub); }
+.tune-item .tune-val { color: var(--c-primary); font-weight: 600; }
+.tune-item input[type="range"] { width: 100%; }
+.tune-auto { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--c-text-sub); }
+.reset-btn {
+    margin-top: 8px; padding: 5px 12px; border: 1px solid var(--c-border); border-radius: 6px;
+    background: #fff; cursor: pointer; font-size: 12px;
+}
+
+/* ============== 样式：流程概览（检索路径可视化）============== */
+.path-flow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.path-node {
+    background: var(--c-primary-light); border: 1px solid var(--c-primary);
+    border-radius: 6px; padding: 6px 10px; font-size: 12px;
+}
+.path-node.progress-node { animation: progress-enter .28s ease-out both; }
+.path-node.progress-active { border-color: var(--c-primary); box-shadow: 0 0 0 3px rgba(53, 112, 91, .10); animation: progress-enter .28s ease-out both, progress-pulse 1.8s ease-in-out infinite; }
+.path-node.progress-done { border-color: #cdded4; background: #f0f6f2; }
+.path-node.progress-done b::after { content: "  ✓"; color: var(--c-ok); }
+@keyframes progress-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes progress-pulse { 50% { box-shadow: 0 0 0 5px rgba(53, 112, 91, .04); } }
+@media (prefers-reduced-motion: reduce) { .path-node.progress-node, .path-node.progress-active { animation: none; } }
+.path-node b { color: var(--c-primary); }
+.path-arrow { color: var(--c-text-sub); font-size: 14px; }
+
+/* ============== 样式：徽章（命中类型/来源/证据资格）============== */
+.badge {
+    display: inline-block; padding: 2px 8px; border-radius: 10px;
+    font-size: 11px; margin-right: 5px; vertical-align: middle;
+}
+/* 徽章配色按语义区分：直接命中绿色系、双链扩展橙色系、非证据灰色系 */
+.badge.b-match { background: #e8f5e9; color: var(--c-ok); border: 1px solid var(--c-ok); }
+.badge.b-expand { background: #fdf0e2; color: var(--c-warn); border: 1px solid var(--c-warn); }
+.badge.b-neutral { background: #eceff1; color: var(--c-text-sub); border: 1px solid var(--c-border); }
+.badge.b-primary { background: var(--c-primary-light); color: var(--c-primary); border: 1px solid var(--c-primary); }
+
+/* ============== 样式：回答与证据卡片 ============== */
+.answer-box {
+    background: var(--c-primary-light); border-left: 4px solid var(--c-primary);
+    border-radius: 6px; padding: 12px 14px; line-height: 1.8; white-space: pre-wrap;
+}
+.answer-note { font-size: 12px; color: var(--c-warn); margin-top: 6px; }
+.hit-card {
+    border: 1px solid var(--c-border); border-radius: 8px; padding: 12px 14px; margin-bottom: 10px;
+    background: var(--c-card);
+}
+.hit-card .title-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.hit-card .h-title { font-size: 14px; font-weight: 600; }
+.hit-card .meta { font-size: 11px; color: var(--c-text-sub); margin: 4px 0; }
+.hit-card .snippet {
+    background: #f8f9fa; border-radius: 6px; padding: 8px 10px; margin-top: 6px;
+    font-size: 12px; line-height: 1.7; white-space: pre-wrap; word-break: break-all;
+}
+.score-bar { font-size: 11px; color: var(--c-text-sub); margin-top: 6px; }
+.open-link { font-size: 12px; color: var(--c-primary); text-decoration: none; white-space: nowrap; }
+.open-link:hover { text-decoration: underline; }
+
+/* ============== 样式：引用来源列表 ============== */
+.cite-card {
+    border: 1px solid var(--c-border); border-left: 3px solid var(--c-ok);
+    border-radius: 6px; padding: 10px 12px; margin-bottom: 8px;
+}
+.cite-card.expand { border-left-color: var(--c-warn); }
+.cite-sent { font-size: 12px; line-height: 1.7; margin: 5px 0; }
+
+/* ============== 样式：检索轨迹（可折叠调试区，默认折叠）============== */
+details.trace {
+    border: 1px solid var(--c-border); border-radius: 8px; padding: 10px 14px;
+    background: var(--c-card); margin-bottom: 14px;
+}
+details.trace summary {
+    cursor: pointer; font-size: 13px; font-weight: 600; color: var(--c-primary);
+}
+.trace-stage { margin-top: 10px; border-left: 3px solid var(--c-primary-light); padding-left: 10px; }
+.trace-stage-name { font-size: 12px; font-weight: 600; color: var(--c-primary); }
+.trace-stage ul { margin: 4px 0 0 16px; }
+.trace-stage li { font-size: 12px; line-height: 1.8; color: var(--c-text); word-break: break-all; }
+
+.empty-tip { color: var(--c-text-sub); text-align: center; padding: 30px 0; }
+.section-title { font-size: 13px; font-weight: 600; margin: 14px 0 8px; color: var(--c-text); }
+
+/* ============== 样式：知识工作台视觉精修 ==============
+   命名由来：覆盖原型基础样式，统一桌面端工作区的层级、留白与交互反馈。 */
+:root {
+    --c-primary: #285f55;
+    --c-primary-light: #e9f2ef;
+    --c-bg: #f2f4f1;
+    --c-card: #ffffff;
+    --c-border: #dfe5e1;
+    --c-text: #202a27;
+    --c-text-sub: #74817b;
+    --c-ok: #347a5e;
+    --c-warn: #b4773d;
+    --shadow-soft: 0 10px 30px rgba(29, 48, 41, .055);
+}
+body {
+    min-height: 100vh;
+    background: radial-gradient(ellipse at 78% 0%, rgba(223, 234, 228, .52), transparent 38%), var(--c-bg);
+    color: var(--c-text);
+    font-family: "Aptos", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    font-size: 14px;
+    letter-spacing: .01em;
+}
+.topbar {
+    min-height: 76px;
+    padding: 17px clamp(20px, 3vw, 48px);
+    color: var(--c-text);
+    background: rgba(255,255,255,.9);
+    border-bottom: 1px solid var(--c-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+}
+.topbar h1 { font-size: 17px; letter-spacing: .025em; font-weight: 700; }
+.topbar .sub { color: var(--c-text-sub); opacity: 1; font-size: 12px; margin-top: 4px; }
+.layout {
+    width: min(1480px, 100%);
+    margin: 0 auto;
+    padding: 28px clamp(16px, 3vw, 44px) 48px;
+    gap: 24px;
+}
+.sidebar { width: 360px; top: 20px; }
+.card {
+    border-color: var(--c-border);
+    border-radius: 12px;
+    padding: 18px 20px;
+    margin-bottom: 16px;
+    box-shadow: var(--shadow-soft);
+}
+.card h2 { color: var(--c-text); font-size: 14px; letter-spacing: .01em; }
+.tabs { gap: 5px; padding: 4px; border: 1px solid var(--c-border); border-radius: 9px; background: #f5f7f5; }
+.tab-btn {
+    border: 0;
+    border-radius: 6px;
+    padding: 9px 8px;
+    color: var(--c-text-sub);
+    background: transparent;
+    font-weight: 600;
+    transition: background .16s ease, color .16s ease, box-shadow .16s ease;
+}
+.tab-btn:hover { color: var(--c-primary); }
+.tab-btn.active { color: var(--c-primary); background: #fff; box-shadow: 0 1px 4px rgba(30,50,42,.12); border: 0; }
+label { color: #66746e; font-size: 12px; margin: 13px 0 6px; }
+textarea, input[type="text"], input[type="number"], select {
+    border-color: #d9e0dc;
+    border-radius: 8px;
+    padding: 9px 11px;
+    color: var(--c-text);
+    background: #fff;
+    transition: border-color .15s ease, box-shadow .15s ease;
+}
+textarea { min-height: 104px; line-height: 1.65; }
+textarea:focus, input:focus, select:focus { outline: none; border-color: #6d9b8f; box-shadow: 0 0 0 3px rgba(65,125,108,.12); }
+.row2 { gap: 12px; }
+.mode-note { color: #68766f; background: #f5f8f6; border: 1px solid #e7ede9; border-radius: 8px; padding: 10px 12px; }
+.run-btn {
+    min-height: 42px;
+    margin-top: 16px;
+    border-radius: 8px;
+    background: var(--c-primary);
+    font-weight: 650;
+    box-shadow: 0 4px 10px rgba(40,95,85,.16);
+    transition: transform .15s ease, background .15s ease, box-shadow .15s ease;
+}
+.run-btn:hover:not(:disabled) { background: #214f47; transform: translateY(-1px); box-shadow: 0 7px 16px rgba(40,95,85,.2); }
+.run-btn:focus-visible, .tab-btn:focus-visible, button:focus-visible, summary:focus-visible, a:focus-visible { outline: 3px solid rgba(71,132,115,.35); outline-offset: 2px; }
+details.tuning { border: 1px solid #e5ebe7; border-radius: 9px; background: #fbfcfb; padding: 11px 12px; }
+details.tuning summary, details.trace summary { color: var(--c-primary); font-weight: 600; }
+.path-node { background: var(--c-primary-light); border-color: #cbded7; border-radius: 7px; }
+.answer-box { background: #f2f7f4; border-left: 3px solid var(--c-primary); border-radius: 8px; padding: 16px 18px; line-height: 1.85; }
+.hit-card, .cite-card { border-color: #e3e9e5; border-radius: 9px; padding: 14px 16px; }
+.hit-card .snippet { color: #3f4b45; background: #f6f8f6; border: 1px solid #edf0ed; border-radius: 7px; padding: 10px 12px; }
+.hit-card-group { padding: 16px 18px; }
+.hit-group-meta { margin-top: 7px; color: var(--c-text-sub); font-size: 12px; }
+.hit-entry { margin-top: 12px; padding: 12px; border: 1px solid #e8eeea; border-radius: 8px; background: #fbfcfb; }
+.hit-entry + .hit-entry { margin-top: 9px; }
+.hit-entry-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 7px; }
+.hit-entry .snippet { margin-top: 0; }
+.trace { border-radius: 10px !important; box-shadow: var(--shadow-soft); }
+.empty-tip { min-height: 360px; display: grid; place-content: center; padding: 40px; color: var(--c-text-sub); background: rgba(255,255,255,.55); border: 1px dashed #d6dfda; border-radius: 12px; }
+@media (max-width: 900px) {
+    .layout { display: block; }
+    .sidebar { width: 100%; position: static; }
+}
+@media (max-width: 560px) {
+    .topbar { align-items: flex-start; padding: 15px 18px; }
+    .topbar .sub { max-width: 34ch; line-height: 1.6; }
+    .layout { padding: 16px 12px 32px; }
+    .card { padding: 15px; }
+    .row2 { gap: 8px; }
+}
+/* ============== 样式：品牌栏、搜索主任务与空状态 ==============
+   命名由来：将原通用表单改成面向知识检索的工作台入口，建立清晰首屏焦点。 */
+.topbar { min-height: 70px; }
+.brand-lockup { display: flex; align-items: center; gap: 11px; }
+.brand-mark {
+    width: 36px; height: 36px; display: grid; place-items: center;
+    border-radius: 11px; color: #fff; background: var(--c-primary);
+    font-family: "Microsoft YaHei UI", sans-serif; font-size: 17px; font-weight: 700;
+    box-shadow: 0 5px 12px rgba(40,95,85,.2);
+}
+.topbar-status { display: flex; align-items: center; gap: 8px; color: #65746d; font-size: 12px; }
+.topbar-right { display:flex; align-items:center; gap:20px; }
+.topbar-link { color:var(--c-primary); text-decoration:none; font-size:13px; font-weight:600; padding:8px 11px; border:1px solid var(--c-border); border-radius:8px; background:#fff; transition:transform .16s ease, box-shadow .16s ease; }
+.topbar-link:hover { transform:translateY(-1px); box-shadow:0 5px 14px rgba(29,48,41,.08); }
+.status-dot { width: 7px; height: 7px; border-radius: 50%; background: #53a579; box-shadow: 0 0 0 3px #e5f2e9; }
+.status-divider { color: #c2cbc5; }
+.layout { padding-top: 34px; gap: 28px; }
+.sidebar .card { padding: 20px; }
+.tabs { margin: -2px -2px 20px; }
+.tab-btn { min-height: 40px; font-size: 13px; }
+.query-heading { display: flex; justify-content: space-between; align-items: end; gap: 8px; margin-bottom: 8px; }
+.query-heading label { margin: 5px 0 0; color: var(--c-text); font-size: 16px; font-weight: 700; }
+.eyebrow { display: block; color: #84918b; font-size: 9px; font-weight: 700; letter-spacing: .13em; }
+.shortcut-hint { margin-bottom: 2px; color: #98a39d; font-size: 10px; }
+#queryInput { min-height: 124px; padding: 13px 14px; border-color: #d5dfd9; font-size: 14px; }
+#queryInput::placeholder { color: #9aa6a0; }
+#ragOpts, #wikiOpts { margin-top: 14px; }
+.run-btn { min-height: 46px; font-size: 14px; letter-spacing: .02em; }
+.main { padding-top: 1px; }
+.main > .card { padding: 22px 24px; }
+.main .card h2 { display: flex; align-items: center; gap: 9px; font-size: 15px; }
+.answer-box { margin-top: 14px; padding: 20px 22px; font-size: 14px; }
+.cite-card { padding: 15px 17px; }
+.empty-tip {
+    min-height: min(520px, calc(100vh - 190px));
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 56px 10%; text-align: center; background: rgba(255,255,255,.72);
+    border: 1px solid #e3e9e5; box-shadow: var(--shadow-soft);
+}
+.empty-illustration { position: relative; width: 78px; height: 70px; margin-bottom: 25px; }
+.empty-illustration span { position: absolute; display: block; border: 1px solid #cfddd5; background: #f5f9f6; border-radius: 9px; width: 46px; height: 54px; transform: rotate(-9deg); left: 11px; top: 7px; }
+.empty-illustration span:nth-child(2) { left: 22px; top: 2px; transform: rotate(5deg); background: #fff; }
+.empty-illustration span:nth-child(3) { left: 32px; top: 10px; transform: rotate(12deg); background: #eaf3ee; }
+.empty-title { color: #283630; font-size: 20px; font-weight: 700; letter-spacing: .015em; }
+.empty-copy { max-width: 390px; margin-top: 9px; color: #7b8982; font-size: 13px; line-height: 1.8; }
+.empty-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 22px; }
+.empty-chips span { padding: 6px 10px; color: #60766b; background: #f3f7f4; border: 1px solid #e4ece7; border-radius: 20px; font-size: 11px; }
+@media (max-width: 900px) {
+    .layout { padding-top: 18px; }
+    .empty-tip { min-height: 300px; }
+}
+@media (max-width: 560px) {
+    .topbar-status { font-size: 0; }
+    .topbar-status .status-dot { font-size: initial; }
+    .query-heading label { font-size: 15px; }
+    .main > .card { padding: 16px; }
+    .empty-title { font-size: 18px; }
+}
+/* ============== 样式：检索与回答并列、引用折叠卡片 ==============
+   命名由来：突出检索路径与最终答案，把来源收纳为按需展开的可核验卡片。 */
+.main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: stretch;
+    gap: 16px;
+}
+.main > .card, .main > .trace { margin: 0; min-width: 0; }
+#pathCard, #answerCard { grid-row: 1; min-height: 100%; }
+#pathCard { grid-column: 1; }
+#answerCard { grid-column: 2; }
+#citeCard, #hitsCard, #traceDetails, #emptyTip { grid-column: 1 / -1; }
+#pathCard { background: #f8faf8; }
+#pathCard .path-flow { display: flex; flex-direction: column; align-items: stretch; gap: 9px; margin-top: 16px; }
+#pathCard .path-node { position: relative; padding: 10px 13px; background: #fff; border-color: #dfe8e2; border-radius: 8px; line-height: 1.6; }
+#pathCard .path-arrow { align-self: center; color: #91a49a; font-size: 0; height: 10px; line-height: 10px; }
+#pathCard .path-arrow::after { content: "↓"; font-size: 13px; }
+#pathCard .path-meta { line-height: 1.7; }
+#pathCard .path-node .path-step { display: block; margin-bottom: 4px; color: #7b8c83; font-size: 11px; font-weight: 600; letter-spacing: .04em; }
+#pathCard .path-node small { display: block; margin-top: 3px; color: var(--c-text-sub); font-size: 12px; line-height: 1.55; }
+#answerCard { display: flex; flex-direction: column; }
+#answerCard #answerText { flex: 1; }
+.cite-panel { padding: 0 !important; overflow: hidden; }
+.cite-panel > summary {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    min-height: 58px; padding: 15px 20px; cursor: pointer; list-style: none;
+    color: #293831; font-size: 14px; font-weight: 650;
+}
+.cite-panel > summary::-webkit-details-marker { display: none; }
+.cite-panel > summary::before { content: "+"; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; color: var(--c-primary); background: #edf4f0; font-size: 17px; font-weight: 400; }
+.cite-panel[open] > summary::before { content: "−"; }
+#citeSummary { margin-right: auto; }
+.cite-summary-hint { color: #8a9690; font-size: 11px; font-weight: 400; }
+#citeList { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; padding: 0 18px 18px; }
+.cite-card { margin: 0; padding: 14px 15px; background: #fbfcfb; border-color: #e2e9e4; }
+.cite-card .meta { line-height: 1.65; overflow-wrap: anywhere; }
+.cite-card .open-link { display: inline-flex; align-items: center; gap: 5px; margin-top: 7px; padding: 6px 9px; border: 1px solid #d6e4dc; border-radius: 6px; background: #f3f8f5; font-weight: 600; }
+.cite-card .open-link::after { content: "↗"; }
+#hitsCard, #traceDetails { margin-top: 0; }
+@media (max-width: 900px) {
+    .main { grid-template-columns: minmax(0, 1fr); }
+    #pathCard, #answerCard { grid-column: 1; grid-row: auto; }
+    #citeCard, #hitsCard, #traceDetails, #emptyTip { grid-column: 1; }
+}
+@media (max-width: 560px) {
+    .cite-panel > summary { padding: 13px 15px; }
+    .cite-summary-hint { display: none; }
+    #citeList { grid-template-columns: 1fr; padding: 0 12px 12px; }
+}
+
+/* 与知识库管理页共用的暖纸色与手绘知识网络视觉。 */
+:root {
+    --c-primary: #344e3c;
+    --c-primary-light: #e4e9de;
+    --c-bg: #f3f1e9;
+    --c-card: #fffefa;
+    --c-border: #deded2;
+    --c-text: #282c27;
+    --c-text-sub: #74776d;
+    --c-ok: #617658;
+    --c-warn: #a57b42;
+    --shadow-soft: 0 8px 24px rgba(40,44,39,.045);
+    --curve: cubic-bezier(.22,1,.36,1);
+}
+html { min-width: 320px; background: var(--c-bg); }
+body { min-height: 100vh; color: var(--c-text); background: var(--c-bg); font-family: Manrope,"Microsoft YaHei UI","PingFang SC",sans-serif; line-height: 1.5; }
+.app-shell { min-height: 100vh; display: grid; grid-template-columns: 224px minmax(0,1fr); }
+.rail { display:flex; flex-direction:column; min-height:100vh; padding:24px 16px; background:#ebe9df; border-right:1px solid #d9d8cc; }
+.brand { display:flex; align-items:center; gap:8px; padding:2px 8px 40px; color:inherit; text-decoration:none; }
+.brand-mark { display:grid; place-items:center; width:34px; height:34px; border-radius:10px; color:#f9f7ed; background:var(--c-primary); font-size:16px; font-weight:700; }
+.brand-name { font-size:14px; font-weight:700; letter-spacing:.02em; }
+.brand-caption { display:block; color:var(--c-text-sub); font-size:11px; }
+.rail-label { padding:0 8px; margin-bottom:8px; color:#8a8b80; font-size:11px; letter-spacing:.1em; text-transform:uppercase; }
+.nav-list { display:grid; gap:4px; }
+.nav-link { display:flex; align-items:center; gap:8px; min-height:40px; padding:0 12px; border-radius:8px; color:#62685d; text-decoration:none; transition:background .25s var(--curve),color .25s var(--curve),transform .5s var(--curve); }
+.nav-link svg { width:16px; height:16px; flex:none; }
+.nav-link:hover { color:var(--c-primary); background:#f5f3ec; transform:translateX(2px); }
+.nav-link.active { color:var(--c-primary); background:#f8f7f1; font-weight:650; box-shadow:0 1px 2px rgba(40,44,39,.06); }
+.rail-bottom { margin-top:auto; padding:16px 8px 0; border-top:1px solid #d8d7cb; color:var(--c-text-sub); font-size:11px; }
+.local-state { display:flex; align-items:center; gap:4px; margin-bottom:4px; color:#586c54; font-weight:600; }
+.local-dot { width:7px; height:7px; border-radius:50%; background:#6d8a61; }
+.workspace { min-width:0; padding:16px clamp(20px,4vw,64px) 48px; }
+.topline { display:flex; justify-content:space-between; align-items:center; max-width:1320px; min-height:42px; margin:0 auto 22px; color:var(--c-text-sub); font-size:12px; }
+.crumb { display:flex; align-items:center; gap:8px; }
+.crumb strong { color:var(--c-text); font-weight:600; }
+.topline-right { display:flex; align-items:center; gap:16px; }
+.top-action { display:flex; align-items:center; gap:5px; padding:8px 11px; border:1px solid var(--c-border); border-radius:8px; color:var(--c-primary); background:var(--c-card); font-weight:650; text-decoration:none; transition:transform .5s var(--curve),box-shadow .25s var(--curve); }
+.top-action:hover { transform:translateY(-1px); box-shadow:0 5px 14px rgba(29,48,41,.08); }
+.top-status { display:flex; align-items:center; gap:7px; }
+.content { max-width:1320px; margin:0 auto; }
+.search-banner { position:relative; display:grid; grid-template-columns:minmax(0,1fr) minmax(220px,.62fr); align-items:center; gap:24px; min-height:190px; margin-bottom:20px; padding:24px 32px; overflow:hidden; border:1px solid var(--c-border); border-radius:15px; background:#fbfaf6; box-shadow:var(--shadow-soft); }
+.search-banner::before { content:""; position:absolute; top:17px; left:20px; width:31px; height:16px; opacity:.75; background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='31' height='16' viewBox='0 0 31 16' fill='none'%3E%3Cpath d='M1 13C7 2 12 16 18 7s8-5 12-6' stroke='%237e8a70' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") center/contain no-repeat; }
+.search-banner-copy { position:relative; z-index:1; max-width:620px; }
+.search-banner .eyebrow { display:flex; align-items:center; gap:8px; color:#6f7967; font-size:10px; font-weight:700; letter-spacing:.12em; }
+.search-banner .eyebrow::before { content:""; width:20px; height:1px; background:#c99d5b; }
+.search-banner h1 { margin:10px 0 8px; font-size:clamp(25px,3vw,34px); line-height:1.2; font-weight:650; letter-spacing:-.035em; }
+.search-banner p { max-width:560px; margin:0; color:var(--c-text-sub); font-size:13px; line-height:1.8; }
+.search-banner-art { display:grid; place-items:center; min-width:0; height:150px; }
+.search-banner-art img { display:block; width:min(100%,255px); max-height:155px; object-fit:contain; mix-blend-mode:multiply; animation:search-art-in .8s var(--curve) both; }
+@keyframes search-art-in { from { opacity:0; transform:translateY(12px) rotate(-2deg); } to { opacity:1; transform:translateY(0) rotate(0); } }
+.layout { width:100%; max-width:none; margin:0; padding:0 0 28px; gap:20px; }
+.sidebar { width:350px; top:18px; }
+.kb-scope { margin:0 0 18px; padding:0 0 15px; border-bottom:1px solid #ebe9df; }
+.kb-scope label { margin:0 0 6px; color:#465442; font-size:12px; font-weight:700; }
+.kb-scope select { min-height:39px; }
+.kb-scope small { display:block; margin-top:6px; color:#838478; font-size:10px; line-height:1.55; }
+.kb-empty-link { display:inline-block; margin-top:8px; color:var(--c-primary); font-size:11px; font-weight:650; text-decoration:none; }
+.kb-empty-link:hover { text-decoration:underline; }
+.card { border-color:var(--c-border); border-radius:12px; background:var(--c-card); box-shadow:var(--shadow-soft); }
+.card h2 { color:var(--c-text); }
+.tabs { border-color:var(--c-border); background:#f4f2eb; }
+.tab-btn { color:#73776d; transition:background .25s var(--curve),color .25s var(--curve),box-shadow .25s var(--curve); }
+.tab-btn:hover { color:var(--c-primary); }
+.tab-btn.active { color:var(--c-primary); background:#fffefa; box-shadow:0 1px 4px rgba(40,44,39,.12); }
+label { color:#74776d; }
+textarea,input[type="text"],input[type="number"],select { border-color:#d7d8cc; background:#fffefa; }
+textarea:focus,input:focus,select:focus { border-color:#87977d; box-shadow:0 0 0 3px rgba(97,118,88,.13); }
+.run-btn { color:#fbfaf6; background:var(--c-primary); box-shadow:0 4px 10px rgba(52,78,60,.15); transition:transform .5s var(--curve),background .25s var(--curve),box-shadow .25s var(--curve); }
+.run-btn:hover:not(:disabled) { background:#293f30; box-shadow:0 7px 16px rgba(52,78,60,.18); }
+.run-btn:disabled { background:#9aa392; }
+.mode-note { color:#687064; background:#f5f4ed; border:1px solid #e8e6dc; }
+.rag-weights { border-color:#e2e2d7; background:#fbfaf6; }
+details.tuning { border-color:#e2e2d7; background:#fbfaf6; }
+details.tuning summary,details.trace summary { color:var(--c-primary); }
+.path-node { color:var(--c-text); background:var(--c-primary-light); border-color:#ccd5c7; }
+.path-node b { color:var(--c-primary); }
+.path-node.progress-active { box-shadow:0 0 0 3px rgba(97,118,88,.12); }
+.path-node.progress-done { border-color:#ccd5c7; background:#f1f3eb; }
+.answer-box { color:#30372f; background:#f4f5ee; border-left-color:var(--c-primary); }
+.hit-card,.cite-card { border-color:#e2e2d7; background:var(--c-card); }
+.hit-card .snippet,.cite-card .snippet { color:#3f463d; background:#f7f6f0; border-color:#ebe9df; }
+.open-link { color:var(--c-primary); }
+.cite-card { border-left-color:#6d8a61; }
+.cite-card.expand { border-left-color:#c99d5b; }
+.cite-panel > summary { color:#343a32; }
+.cite-panel > summary::before { color:var(--c-primary); background:#e8ecdf; }
+.trace { border-color:var(--c-border) !important; background:var(--c-card); }
+.trace-stage { border-left-color:#e4e9de; }
+.trace-stage-name { color:var(--c-primary); }
+.empty-tip { position:relative; min-height:min(465px,calc(100vh - 320px)); border-color:#deded2; background:#fbfaf6; }
+.empty-illustration { width:250px; height:160px; margin:0 0 14px; }
+.empty-illustration img { display:block; width:100%; height:100%; object-fit:contain; mix-blend-mode:multiply; }
+.empty-title { color:#30372f; }
+.empty-copy { color:#74776d; }
+.empty-chips span { color:#617158; background:#f3f2e9; border-color:#e4e2d5; }
+.section-title { color:var(--c-text); }
+.skip { position:absolute; left:-9999px; top:4px; z-index:8; padding:8px 12px; color:white; background:var(--c-primary); border-radius:8px; }
+.skip:focus { left:8px; }
+:focus-visible { outline:2px solid #9b7643; outline-offset:3px; }
+@media (max-width:1000px) {
+    .app-shell { grid-template-columns:72px minmax(0,1fr); }
+    .rail { align-items:center; padding:24px 8px; }
+    .brand { padding:2px 0 40px; }
+    .brand-copy,.rail-label,.nav-text,.rail-bottom p { display:none; }
+    .nav-link { justify-content:center; width:44px; padding:0; font-size:0; }
+    .nav-link svg { width:18px; height:18px; }
+    .rail-bottom { width:100%; padding:16px 0 0; text-align:center; }
+    .local-state { justify-content:center; font-size:0; }
+    .workspace { padding-inline:24px; }
+    .sidebar { width:320px; }
+}
+@media (max-width:760px) {
+    .layout { display:block; }
+    .sidebar { width:100%; position:static; }
+    .main { margin-top:16px; }
+    .search-banner { grid-template-columns:minmax(0,1fr) 170px; padding:22px; }
+    .search-banner-art { height:120px; }
+    .search-banner-art img { max-height:125px; }
+}
+@media (max-width:620px) {
+    .app-shell { display:block; }
+    .rail { position:sticky; top:0; z-index:3; min-height:unset; height:56px; flex-direction:row; justify-content:space-between; padding:0 12px; border-right:0; border-bottom:1px solid #d9d8cc; }
+    .brand { padding:0; }
+    .brand-mark { width:30px; height:30px; }
+    .brand-copy { display:block; }
+    .brand-caption { display:none; }
+    .rail-label,.rail-bottom { display:none; }
+    .nav-list { display:flex; gap:4px; }
+    .nav-link { width:auto; min-height:34px; padding:0 8px; font-size:11px; }
+    .nav-link svg { display:none; }
+    .workspace { padding:10px 12px 32px; }
+    .topline { margin-bottom:12px; }
+    .top-status { display:none; }
+    .search-banner { grid-template-columns:1fr; gap:8px; min-height:unset; padding:26px 20px 14px; }
+    .search-banner h1 { font-size:27px; }
+    .search-banner-art { height:112px; justify-content:end; }
+    .search-banner-art img { width:190px; max-height:115px; }
+    .sidebar .card { padding:16px; }
+    .main > .card { padding:16px; }
+    .empty-tip { min-height:300px; padding:32px 16px; }
+    .empty-illustration { width:200px; height:130px; }
+    .empty-title { font-size:18px; }
+}
+@media (prefers-reduced-motion:reduce) { .search-banner-art img { animation:none; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#mainContent">跳到主要内容</a>
+<div class="app-shell">
+  <aside class="rail">
+    <a class="brand" href="/" aria-label="知识库工作台首页">
+      <span class="brand-mark">知</span><span class="brand-copy"><span class="brand-name">知识库工作台</span><span class="brand-caption">本地笔记检索</span></span>
+    </a>
+    <span class="rail-label">工作区</span>
+    <nav class="nav-list" aria-label="主导航">
+      <a class="nav-link active" href="/" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10.8" cy="10.8" r="6.6"/><path d="m16 16 4.4 4.4"/></svg><span class="nav-text">检索</span></a>
+      <a class="nav-link" href="/knowledge-bases"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5.5c0-1.1.9-2 2-2h5.2c.7 0 1.3.3 1.7.8l.8 1h4.3c1.1 0 2 .9 2 2v10.2c0 1.1-.9 2-2 2H6c-1.1 0-2-.9-2-2V5.5Z"/><path d="M4.2 9h15.4"/></svg><span class="nav-text">知识库</span></a>
+    </nav>
+    <div class="rail-bottom"><div class="local-state"><span class="local-dot"></span>本地索引</div><p>笔记保留在原文件夹</p></div>
+  </aside>
+  <div class="workspace" id="mainContent">
+    <div class="topline"><div class="crumb"><span>工作区</span><span>／</span><strong>检索</strong></div><div class="topline-right"><div class="top-status"><span class="local-dot"></span>原文留在本机 · 可回到笔记核验</div><a class="top-action" href="/knowledge-bases">管理知识库 <span aria-hidden="true">↗</span></a></div></div>
+    <div class="content">
+      <section class="search-banner" aria-labelledby="searchTitle">
+        <div class="search-banner-copy"><span class="eyebrow">YOUR NOTES, CONNECTED</span><h1 id="searchTitle">从笔记出发，找到答案的来处。</h1><p>用全文和语义检索定位相关内容，也可以沿着 Obsidian 双链继续探索。每个答案都能回到原文核对。</p></div>
+        <div class="search-banner-art"><img src="{{ url_for('static', filename='knowledge-network-notebooks.png') }}" alt="手绘笔记本与知识链接" fetchpriority="high"></div>
+      </section>
+<div class="layout">
+    <!-- ============== 左栏：入口切换与检索配置 ============== -->
+    <div class="sidebar">
+        <div class="card">
+            <div class="kb-scope">
+                <label for="knowledgeBaseSelect">当前知识库</label>
+                <select id="knowledgeBaseSelect" aria-describedby="kbScopeHint">
+                    {% set default_search_base = search_bases|selectattr('queryable')|first %}
+                    {% for base in search_bases %}
+                    <option value="{{ base.id }}" {% if not base.queryable %}disabled{% endif %}{% if default_search_base and base.id == default_search_base.id %} selected{% endif %}>{{ base.name }} · {{ base.status_label }}</option>
+                    {% endfor %}
+                </select>
+                <small id="kbScopeHint">RAG 和 LLM Wiki 都只在这里选择的库中查找。</small>
+                {% if not search_bases|selectattr('queryable')|list %}<a class="kb-empty-link" href="/knowledge-bases">还没有可检索的库，去添加并建立索引 →</a>{% endif %}
+            </div>
+            <!-- 入口切换：两个按钮对应两个后端接口（rag=/api/rag，wiki=/api/wiki） -->
+            <div class="tabs">
+                <button class="tab-btn active" data-mode="rag">RAG 检索</button>
+                <button class="tab-btn" data-mode="wiki">LLM Wiki</button>
+            </div>
+
+            <div class="query-heading">
+                <div><span class="eyebrow">SEARCH YOUR KNOWLEDGE</span><label for="queryInput">你想查什么？</label></div>
+                <span class="shortcut-hint">Enter 执行</span>
+            </div>
+            <textarea id="queryInput" placeholder="试试：我的笔记里 Agent 学习路线有哪些？"></textarea>
+
+            <!-- RAG 设置：先选择检索通道，再设置文章数量和融合占比。 -->
+            <div id="ragOpts">
+                <label>检索方式</label>
+                <div class="rag-methods">
+                    <label><input type="checkbox" id="ragKeyword" checked> 关键词检索 <small>适合名称、术语和原词</small></label>
+                    <label><input type="checkbox" id="ragSemantic" checked> 语义检索 <small>适合换种说法表达的问题</small></label>
+                </div>
+                <div class="row2">
+                    <div>
+                        <label>最终展示文章数</label>
+                        <input type="number" id="fFinalLimit" value="10" min="1" max="50">
+                    </div>
+                    <div>
+                        <label>每种方式最多召回片段数</label>
+                        <input type="number" id="fCandidateLimit" value="20" min="1" max="100">
+                    </div>
+                </div>
+                <div id="ragWeights" class="rag-weights">
+                    <div class="tune-head"><span>最终排序占比</span><span id="weightSum">合计 100%</span></div>
+                    <div class="weight-row"><label for="weightKeyword">关键词 <b id="weightKeywordValue">50%</b></label><input type="range" id="weightKeyword" min="0" max="100" step="5" value="50"></div>
+                    <div class="weight-row"><label for="weightSemantic">语义 <b id="weightSemanticValue">50%</b></label><input type="range" id="weightSemantic" min="0" max="100" step="5" value="50"></div>
+                    <small>占比用于合并后的排序。同一篇文章会合并；某一路结果不足时，系统会用另一路补充。</small>
+                </div>
+                <div class="mode-note">
+                    先分别召回正文片段，再按占比融合排序、合并同篇文章，最后展示前 N 篇。一个结果名额对应一篇文章。
+                </div>
+            </div>
+
+            <!-- ============== LLM Wiki 专属参数 ==============
+                 流程上限（轮数/每轮页数/总页数/跳数）为程序硬规则，可按次覆盖；
+                 默认值与调整方法见《知识库检索系统-使用文档.md》 -->
+            <div id="wikiOpts" style="display:none">
+                <div class="row2">
+                    <div>
+                        <label>最多查找几轮</label>
+                        <select id="tMaxRounds">
+                            <option value="3">3 轮</option>
+                            <option value="5" selected>5 轮</option>
+                            <option value="8">8 轮</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label>每轮最多读几篇</label>
+                        <select id="tPagesPerRound">
+                            <option value="1">1 篇</option>
+                            <option value="2">2 篇</option>
+                            <option value="3" selected>3 篇</option>
+                            <option value="5">5 篇</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="row2">
+                    <div>
+                        <label>最多读取笔记数</label>
+                        <select id="tMaxPages">
+                            <option value="4">4 篇</option>
+                            <option value="6">6 篇</option>
+                            <option value="10" selected>10 篇</option>
+                            <option value="15">15 篇</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label>沿笔记链接最多查几层</label>
+                        <select id="tMaxHops">
+                            <option value="1">1 层</option>
+                            <option value="2" selected>2 层</option>
+                            <option value="3">3 层</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="mode-note">
+                    一般问题会先从知识目录挑选相关笔记，再按需打开关联笔记；问“全部有哪些”时会检查完整个索引，避免只挑几篇。
+                </div>
+            </div>
+
+            <button class="run-btn" id="runBtn">执行</button>
+        </div>
+    </div>
+
+    <!-- ============== 右栏：结果展示 ============== -->
+    <div class="main">
+        <!-- 查找步骤摘要：让用户一眼看懂本次检索做了什么 -->
+        <div class="card" id="pathCard" style="display:none">
+            <h2>这次查找怎么进行</h2>
+            <div class="path-flow" id="pathFlow"></div>
+            <div class="meta" id="pathMeta" style="font-size:11px;color:var(--c-text-sub);margin-top:8px"></div>
+        </div>
+
+        <!-- 回答卡片（两个入口的回答模型作答结果） -->
+        <div class="card" id="answerCard" style="display:none">
+            <h2>回答（基于已读取的正文证据）</h2>
+            <div id="answerType"></div>
+            <div class="answer-box" id="answerText"></div>
+            <div id="answerNotes"></div>
+        </div>
+
+        <!-- 引用来源卡片（点击「打开原文」可回链核验） -->
+        <details class="card cite-panel" id="citeCard" style="display:none">
+            <summary><span id="citeSummary">引用来源</span><span class="cite-summary-hint">展开查看原文出处</span></summary>
+            <div id="citeList"></div>
+        </details>
+
+        <!-- 检索结果/证据卡片列表 -->
+        <div class="card" id="hitsCard" style="display:none">
+            <h2 id="hitsTitle">检索结果</h2>
+            <div id="hitsList"></div>
+        </div>
+
+        <!-- 详细查找记录（默认折叠，展示每一步的执行情况） -->
+        <details class="trace" id="traceDetails" style="display:none">
+            <summary>查看详细查找记录</summary>
+            <div id="traceBody"></div>
+        </details>
+
+        <div class="empty-tip" id="emptyTip">
+            <div class="empty-illustration" aria-hidden="true"><img src="{{ url_for('static', filename='vault-map.svg') }}" alt=""></div>
+            <div class="empty-title">从你的知识库开始探索</div>
+            <div class="empty-copy">输入问题后，选择检索内容或沿 Wiki 关系探索。答案会附上原文出处。</div>
+            <div class="empty-chips"><span>精确查找</span><span>语义提问</span><span>关联探索</span></div>
+        </div>
+    </div>
+</div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ============== 模块名称：界面脚本（接口调用与结果渲染）==============
+// 命名由来：API 路径 /api/rag、/api/wiki 与 kb_web.py 的两个入口接口一一对应；
+// 渲染函数 renderRag / renderWiki 按「流程概览 -> 回答 -> 引用 -> 证据卡片 -> 检索轨迹」
+// 顺序展示完整检索链路；renderTrace 渲染可折叠的调试轨迹。
+
+// 当前检索入口（rag = RAG 检索，wiki = LLM Wiki）
+let currentMode = "rag";
+
+// ---------- 工具函数 ----------
+
+// esc：把文本中的 HTML 特殊字符转义（escape），防止笔记原文中的标签被浏览器当 HTML 执行
+function esc(s) {
+    return String(s == null ? "" : s)
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+}
+
+// fileUrl：把 Windows 绝对路径（E:\xxx\xx.md）转成 file:///E:/xxx/xx.md 链接，点击可直接打开原文
+function fileUrl(absPath) {
+    return "file:///" + String(absPath).replace(/\\/g, "/");
+}
+
+// truncText：片段原文过长时截断展示（避免卡片被大段原文撑爆）
+function truncText(s, n) {
+    s = String(s || "");
+    return s.length > n ? s.slice(0, n) + " ..." : s;
+}
+
+// ---------- 入口切换 ----------
+
+// tab-btn 点击：切换高亮、记录当前入口，并显示对应入口的专属参数区
+// （数据属性 data-mode 上写死了入口名：rag / wiki）
+document.querySelectorAll(".tab-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+        document.querySelectorAll(".tab-btn").forEach(function (b) { b.classList.remove("active"); });
+        btn.classList.add("active");
+        currentMode = btn.getAttribute("data-mode");
+        document.getElementById("ragOpts").style.display = currentMode === "rag" ? "" : "none";
+        document.getElementById("wikiOpts").style.display = currentMode === "wiki" ? "" : "none";
+    });
+});
+
+// RAG 融合占比：拖动任一侧时另一侧自动补足到 100%。
+function updateWeights(changed) {
+    var keyword = document.getElementById("weightKeyword");
+    var semantic = document.getElementById("weightSemantic");
+    if (changed === "keyword") semantic.value = 100 - Number(keyword.value);
+    else keyword.value = 100 - Number(semantic.value);
+    document.getElementById("weightKeywordValue").textContent = keyword.value + "%";
+    document.getElementById("weightSemanticValue").textContent = semantic.value + "%";
+    document.getElementById("weightSum").textContent = "合计 " + (Number(keyword.value) + Number(semantic.value)) + "%";
+}
+document.getElementById("weightKeyword").addEventListener("input", function () { updateWeights("keyword"); });
+document.getElementById("weightSemantic").addEventListener("input", function () { updateWeights("semantic"); });
+function syncRagControls() {
+    var both = document.getElementById("ragKeyword").checked && document.getElementById("ragSemantic").checked;
+    document.getElementById("ragWeights").style.display = both ? "" : "none";
+}
+document.getElementById("ragKeyword").addEventListener("change", syncRagControls);
+document.getElementById("ragSemantic").addEventListener("change", syncRagControls);
+syncRagControls();
+
+// ---------- 主流程：执行检索 ----------
+
+function renderWikiProgress(events) {
+    document.getElementById("pathCard").style.display = "";
+    document.getElementById("pathFlow").innerHTML = events.map(function (event, index) {
+        var isActive = event.status === "active" && index === events.length - 1;
+        var stateClass = isActive ? "progress-active" : "progress-done";
+        return '<div class="path-node progress-node ' + stateClass + '"><span class="path-step">' +
+            (isActive ? "正在进行" : "已完成") + '</span><b>' + esc(event.stage || "正在查找") + '</b><small>' + esc(event.detail || "") + '</small></div>';
+    }).join('<span class="path-arrow">-&gt;</span>');
+    var last = events[events.length - 1];
+    document.getElementById("pathMeta").textContent = last ? last.detail || "知识库正在查找……" : "正在准备检索……";
+}
+
+async function readWikiStream(resp) {
+    if (!resp.ok || !resp.body) throw new Error("实时检索连接失败（HTTP " + resp.status + "）");
+    var reader = resp.body.getReader();
+    var decoder = new TextDecoder("utf-8");
+    var buffer = "";
+    var events = [];
+    var result = null;
+    function acceptLine(line) {
+        if (!line.trim()) return;
+        var event = JSON.parse(line);
+        if (event.type === "progress") {
+            if (events.length && events[events.length - 1].status === "active") events[events.length - 1].status = "done";
+            events.push(event);
+            renderWikiProgress(events);
+        } else if (event.type === "result") {
+            result = event.data;
+        } else if (event.type === "error") {
+            throw new Error(event.message || "检索过程中发生错误");
+        }
+    }
+    while (true) {
+        var part = await reader.read();
+        buffer += decoder.decode(part.value || new Uint8Array(), {stream: !part.done});
+        var lines = buffer.split("\n");
+        buffer = lines.pop();
+        lines.forEach(acceptLine);
+        if (part.done) break;
+    }
+    if (buffer.trim()) acceptLine(buffer);
+    if (!result) throw new Error("检索连接结束，但没有收到最终结果");
+    result.live_events = events;
+    return result;
+}
+
+document.getElementById("runBtn").addEventListener("click", runQuery);
+
+async function runQuery() {
+    var query = document.getElementById("queryInput").value.trim();
+    if (!query) { alert("请输入问题"); return; }
+    var kbId = document.getElementById("knowledgeBaseSelect").value;
+    if (!kbId || document.getElementById("knowledgeBaseSelect").selectedOptions[0].disabled) {
+        alert("请先到知识库管理页面建立一个可检索的索引"); return;
+    }
+
+    var btn = document.getElementById("runBtn");
+    btn.disabled = true; btn.textContent = "检索中 ...";
+
+    // 按入口选择接口与请求字段
+    var url, body;
+    if (currentMode === "rag") {
+        // RAG 检索：通道选择、文章数、每路候选上限与百分比融合占比
+        var useKeyword = document.getElementById("ragKeyword").checked;
+        var useSemantic = document.getElementById("ragSemantic").checked;
+        if (!useKeyword && !useSemantic) { alert("请至少选择一种检索方式"); btn.disabled = false; btn.textContent = "执行"; return; }
+        url = "/api/rag";
+        body = {
+            query: query,
+            kb_id: kbId,
+            final_limit: parseInt(document.getElementById("fFinalLimit").value, 10) || 10,
+            candidate_limit: parseInt(document.getElementById("fCandidateLimit").value, 10) || 20,
+            retrieval_mode: useKeyword && useSemantic ? "hybrid" : (useKeyword ? "keyword" : "semantic"),
+            weights: {
+                keyword: useKeyword && useSemantic ? Number(document.getElementById("weightKeyword").value) : (useKeyword ? 100 : 0),
+                semantic: useKeyword && useSemantic ? Number(document.getElementById("weightSemantic").value) : (useSemantic ? 100 : 0)
+            }
+        };
+    } else {
+        // LLM Wiki：问题 + 流程上限四项（程序硬规则，按次覆盖 kb_config 的 WIKI_* 默认值）
+        url = "/api/wiki/stream";
+        body = {
+            query: query,
+            kb_id: kbId,
+            max_rounds: parseInt(document.getElementById("tMaxRounds").value, 10),
+            pages_per_round: parseInt(document.getElementById("tPagesPerRound").value, 10),
+            max_pages: parseInt(document.getElementById("tMaxPages").value, 10),
+            max_hops: parseInt(document.getElementById("tMaxHops").value, 10)
+        };
+    }
+
+    try {
+        var resp = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body)
+        });
+        var data = currentMode === "wiki" ? await readWikiStream(resp) : await resp.json();
+        if (data.error) { alert("检索失败：" + data.error); return; }
+        document.getElementById("emptyTip").style.display = "none";
+        if (currentMode === "rag") { renderRag(data); }
+        else {
+            renderWiki(data);
+            if (data.live_events && data.live_events.length) renderWikiProgress(data.live_events);
+        }
+    } catch (err) {
+        alert("检索失败：" + err);
+    } finally {
+        btn.disabled = false; btn.textContent = "执行";
+    }
+}
+
+// ---------- 渲染：RAG 检索（页面 A）----------
+
+function renderRag(data) {
+    // 1. 用日常语言说明这次查找做了什么
+    var p = data.path;
+    document.getElementById("pathCard").style.display = "";
+    document.getElementById("pathFlow").innerHTML =
+        '<div class="path-node"><span class="path-step">第一步</span><b>先弄清你想找什么</b><small>' + esc(humanQuestionType(p.question_type_label)) + '</small></div>' +
+        '<span class="path-arrow">-&gt;</span>' +
+        '<div class="path-node"><span class="path-step">第二步</span><b>按所选方式找笔记</b><small>' +
+            (p.retrieval_mode !== "semantic" ? '关键词找到 ' + p.text_direct + ' 段' : '') +
+            (p.retrieval_mode === "hybrid" ? ' · ' : '') +
+            (p.retrieval_mode !== "keyword" ? '语义找到 ' + p.vector_effective + ' 段' : '') + '</small></div>' +
+        '<span class="path-arrow">-&gt;</span>' +
+        '<div class="path-node"><span class="path-step">第三步</span><b>合并重复文章并排序</b><small>选出 ' + p.article_count + ' 篇文章（最多 ' + p.final_limit + ' 篇）</small></div>' +
+        '<span class="path-arrow">-&gt;</span>' +
+        '<div class="path-node"><span class="path-step">第四步</span><b>根据笔记内容整理回答</b><small>使用了 ' + p.evidence_used + ' 段原文，并附上出处</small></div>';
+    document.getElementById("pathMeta").textContent =
+        "每种方式最多先找 " + p.candidate_limit + " 段正文，再按占比排序并合并同篇文章。关键词检索不会沿笔记链接扩展。";
+
+    // 2. 回答（回答模型基于检索到的正文证据作答，[n] 引用编号可点击跳转）
+    renderAnswer(data.answer, "RAG 检索（回答模型基于检索证据作答）");
+
+    // 3. 引用来源（带 file:// 链接，可打开原文核验）
+    renderCites(data.answer.citations);
+
+    // 4. 只显示未直接用于回答的其他命中，避免与上方「引用来源」重复展示同一片段。
+    document.getElementById("hitsCard").style.display = "";
+    var citedKeys = {};
+    (data.evidence || []).forEach(function (h) { citedKeys[h.rel_path + "::" + h.start_line] = true; });
+    var otherHits = (data.hits || []).filter(function (h) {
+        return !citedKeys[h.rel_path + "::" + h.start_line];
+    });
+    var ragGroups = groupHitsByArticle(otherHits);
+    document.getElementById("hitsTitle").textContent =
+        "其他检索结果（未直接用于回答 · " + ragGroups.length + " 篇）";
+    document.getElementById("hitsList").innerHTML = renderGroupedHitCards(otherHits, {maxGroups: p.final_limit}) ||
+        '<div class="empty-tip">其余检索结果都已作为上方的回答依据列出。</div>';
+
+    // 5. 检索轨迹（默认折叠）
+    renderTrace(data.trace, null);
+}
+
+// ---------- 渲染：LLM Wiki（页面 B）----------
+
+function renderWiki(data) {
+    // 1. 流程概览：目录解析 -> 每轮「选页 -> 读正文 -> 充分性判断/扩展」-> 停止原因
+    document.getElementById("pathCard").style.display = "";
+    var nodes = [];
+    var dir = data.directory || {};
+    var isCoverage = !!data.coverage;
+    if (isCoverage) {
+        var c = data.coverage;
+        nodes.push('<div class="path-node"><span class="path-step">第一步</span><b>确认你要一份完整清单</b><small>所以逐篇检查，不让模型只挑几篇</small></div>');
+        nodes.push('<div class="path-node"><span class="path-step">第二步</span><b>检查了 ' + c.total_files + ' 篇已收录笔记</b><small>其中 ' + c.evidence_candidates + ' 篇有正文内容</small></div>');
+        nodes.push('<div class="path-node"><span class="path-step">第三步</span><b>查找提到“' + esc(c.term || "主题词") + '”的笔记</b><small>正文 ' + c.body_pages + ' 篇 · 标题 ' + c.title_pages + ' 项 · 笔记链接 ' + c.wikilink_mentions + ' 处；同一篇可能多次命中，之后会合并</small></div>');
+        nodes.push('<div class="path-node"><span class="path-step">第四步</span><b>合并重复项并整理出处</b><small>共找到 ' + c.matched_articles + ' 篇，每篇都能打开原笔记</small></div>');
+    } else {
+        nodes.push('<div class="path-node"><span class="path-step">第一步</span><b>先从知识目录挑出可能相关的笔记</b>' +
+            (dir.status === "ok" ? '<small>目录已读好，接下来逐篇判断哪些值得打开</small>' : '<small>' + esc(dir.fallback_reason || "目录不可用，将改用其他方式找笔记") + '</small>') + '</div>');
+    }
+    (isCoverage ? [] : (data.rounds || [])).forEach(function (r) {
+        if (r.action === "fallback") {
+            nodes.push('<div class="path-node"><span class="path-step">第 ' + r.round + ' 次查找</span><b>自动判断暂不可用，已改用关键词和相似内容查找</b>' +
+                '<small>' + esc(r.reason || "") + '</small></div>');
+            return;
+        }
+        if (r.action === "answer") {
+            nodes.push('<div class="path-node"><span class="path-step">第 ' + r.round + ' 次查找</span><b>现有笔记内容足够回答，开始整理答案</b>' +
+                '<small>' + esc(humanStopReason(r.reason || "")) + '</small></div>');
+            return;
+        }
+        // action=select：一轮「选页 -> 读正文」，带决策概率与耗时
+        var d = r.decision || {};
+        nodes.push('<div class="path-node"><span class="path-step">第 ' + r.round + ' 次查找</span><b>从 ' + (r.candidate_count || "若干") + ' 篇候选中选了 ' + (r.selected || []).length + ' 篇来读</b>' +
+            '<small>读到 ' + (r.new_evidence || []).length + ' 条可用于回答的原文内容</small></div>');
+    });
+    nodes.push('<div class="path-node"><span class="path-step">查找结束</span><b>' + esc(humanStopReason(data.stop_reason || "")) + '</b></div>');
+    document.getElementById("pathFlow").innerHTML = nodes.join('<span class="path-arrow">-&gt;</span>');
+
+    // 决策 API 元信息：模型名/调用次数/token 消耗（确认 LingDT 确实被调用的关键展示）
+    var dt = data.decision_api || {};
+    var u = dt.usage || {};
+    document.getElementById("pathMeta").textContent = isCoverage ?
+        "这是完整清单查找：系统逐篇检查了已收录笔记，没有调用自动选页。按标题、正文和笔记链接中出现的词匹配；意思相关但没有出现这个词的笔记可能会漏掉。" :
+        "系统每轮会挑选值得查看的笔记，读完后再判断是否需要沿笔记链接继续找。" +
+        (dt.calls ? "本次自动判断了 " + dt.calls + " 次。" : "") +
+        "答案是否完整：" + (data.completeness === "完整" ? "找到足够内容" : "仍可能有遗漏");
+
+    // 2. 回答（回答模型基于已读取正文证据作答）
+    if (isCoverage) {
+        document.querySelector("#answerCard h2").textContent = "匹配文章";
+        document.getElementById("answerType").innerHTML = '<span class="badge b-primary">完整清单 · ' +
+            (data.coverage.matched_articles || 0) + ' 篇</span>';
+        document.getElementById("answerCard").style.display = "";
+        document.getElementById("answerText").innerHTML = esc(data.answer.text);
+        document.getElementById("answerNotes").innerHTML = "";
+    } else {
+        document.querySelector("#answerCard h2").textContent = "根据笔记整理的回答";
+        renderAnswer(data.answer, "先看目录，再按需查看关联笔记");
+    }
+
+    // 3. 引用来源（可回链原文；双链关系本身不作事实证据）
+    renderCites(data.answer.citations);
+
+    // 4. 证据池卡片（实际读取页面吸收的正文证据，编号与回答引用对应）
+    document.getElementById("hitsCard").style.display = isCoverage ? "none" : "";
+    var evidenceGroups = groupHitsByArticle(data.evidence || []);
+    document.getElementById("hitsTitle").textContent =
+        "本次读到的笔记（" + evidenceGroups.length + " 篇，共 " + (data.evidence || []).length + " 段内容）";
+    document.getElementById("hitsList").innerHTML = renderGroupedHitCards(data.evidence || []) ||
+        '<div class="empty-tip">这次打开的笔记没有可用于回答的正文内容。</div>';
+
+    // 5. 检索轨迹（含决策 API 调用日志，默认折叠）
+    renderTrace(data.trace, dt.call_log);
+}
+
+// ---------- 渲染：回答与引用（两个入口共用）----------
+
+// renderAnswer：渲染回答卡片。answer 结构：{text, insufficient, used_evidence, citations, error?}
+function renderAnswer(ans, entryLabel) {
+    document.getElementById("answerCard").style.display = "";
+    var badge;
+    if (ans.error) {
+        badge = '<span class="badge b-expand">暂时没能生成回答，查找结果和出处仍可查看</span>';
+    } else if (ans.insufficient) {
+        badge = '<span class="badge b-expand">找到的笔记内容还不够回答</span>';
+    } else {
+        badge = '<span class="badge b-primary">查找方式：' + esc(entryLabel) + '（参考 ' +
+            (ans.citations || []).length + " 条）</span>";
+    }
+    document.getElementById("answerType").innerHTML = badge;
+    // 回答文本中 [n] 编号渲染成可点击的引用锚点，点击滚动到对应引用来源
+    document.getElementById("answerText").innerHTML = esc(ans.text).replace(/\[(\d+)\]/g, function (m, n) {
+        return '<a class="open-link" href="#cite-' + n + '">[' + n + ']</a>';
+    });
+    var notes = "";
+    if (ans.insufficient && !ans.error) {
+        notes += '<div class="answer-note">目前找到的笔记可能不够完整，可以展开出处核对，或换一种说法再查。</div>';
+    }
+    document.getElementById("answerNotes").innerHTML = notes;
+}
+
+// renderCites：渲染引用来源列表（引用编号严格对应真实证据，带 file:// 链接可回链原文）
+function renderCites(list) {
+    document.getElementById("citeCard").style.display = "";
+    document.getElementById("citeSummary").textContent = "引用来源 · " + (list || []).length + " 条";
+    document.getElementById("citeList").innerHTML = (list || []).map(function (c) {
+        var isExpand = c.source === "双链扩展" || c.match_type === "双链扩展";
+        var via = c.expand_via ? '<span class="badge b-expand">从《' + esc(c.expand_via) + '》的笔记链接找到</span>' : "";
+        var citeType = (c.match_type || c.source || "出处")
+            .replace(/正文提及/g, "正文中出现关键词").replace(/标题提及/g, "标题中出现关键词")
+            .replace(/双链提及/g, "笔记链接提及").replace(/双链扩展/g, "沿笔记链接找到")
+            .replace(/文件级枚举/g, "逐篇检查");
+        return '<div class="cite-card' + (isExpand ? " expand" : "") + '" id="cite-' + c.n + '">' +
+            '<div><span class="badge ' + (isExpand ? "b-expand" : "b-match") + '">[' + c.n + '] ' +
+            esc(citeType) + '</span>' + via + '</div>' +
+            '<div class="meta">' + esc(c.title) + ' | ' + esc(c.heading_path) +
+            '（第 ' + c.start_line + '-' + c.end_line + ' 行）</div>' +
+            '<div class="meta">' + esc(c.rel_path) +
+            ' <a class="open-link" href="' + esc(fileUrl(c.abs_path)) + '" target="_blank">打开原文</a></div>' +
+            (c.sentences || []).map(function (s) {
+                return '<div class="cite-sent">' + esc(truncText(s, 300)) + '</div>';
+            }).join("") +
+            '</div>';
+    }).join("") || '<div class="empty-tip">无引用（证据不足）</div>';
+}
+
+// ---------- 渲染：检索轨迹（可折叠调试区）----------
+// renderTrace：轨迹条目为 [{stage: 阶段名, items: [说明列表]}]；
+// callLog 为 LLM Wiki 决策 API 的逐次调用日志（模型/状态/耗时/token/错误，不含密钥）。
+function humanChannel(channel) {
+    return ({"文本": "关键词匹配", "全文": "关键词匹配", "向量": "意思相近", "语义": "意思相近",
+        "标题": "标题匹配", "别名": "其他名称匹配", "双链扩展": "沿笔记链接找到",
+        "空节点线索": "从概念页找到线索"})[channel] || channel;
+}
+
+function humanQuestionType(type) {
+    return ({"简单": "直接查找单个概念或信息", "多跳": "需要把多篇笔记联系起来查找", "语义复杂": "按问题意思理解，再找相关内容"})[type] || type;
+}
+
+function humanStopReason(reason) {
+    if (!reason) return "查找已结束。";
+    if (/覆盖性问题/.test(reason)) return "已逐篇检查当前收录的笔记，完整清单已整理好。";
+    if (/证据充分|足够概率/.test(reason)) return "找到的笔记内容足以回答，停止查找并整理答案。";
+    if (/达到读取页面数上限|达到最多读取/.test(reason)) return "已达到本次设置的最多读取篇数，结果仍可能有遗漏。";
+    if (/最大决策轮数/.test(reason)) return "已达到最多查找轮次，结果仍可能有遗漏。";
+    if (/不值得继续扩展/.test(reason)) return "没有找到值得继续查看的新关联笔记，结果仍可能有遗漏。";
+    if (/无有效未访问出链候选/.test(reason)) return "没有新的关联笔记可继续查看，结果可能不完整。";
+    if (/覆盖性问题一次枚举完成/.test(reason)) return "已检查完当前索引中的笔记，清单整理完成。";
+    if (/没有可用的导航候选/.test(reason)) return "目录中没有找到可继续查看的笔记。";
+    return reason.replace(/决策模型/g, "自动判断").replace(/证据池/g, "已读到的笔记内容")
+        .replace(/双链/g, "笔记链接").replace(/候选/g, "待查看笔记").replace(/页面/g, "篇笔记");
+}
+
+function humanTraceStage(stage) {
+    return ({"入口": "这次从哪里开始", "问题解析": "先看懂你的问题", "全文检索": "按关键词查找笔记",
+        "向量检索": "按问题意思查找笔记", "融合去重排序": "合并并整理查找结果", "回答模型": "根据笔记整理回答",
+        "引用证据": "答案对应的原笔记", "目录解析": "从知识目录挑选笔记", "决策 API": "自动判断遇到问题",
+        "充分性判断": "判断现有内容够不够", "选页决策": "挑出这一轮要读的笔记", "读取页面": "打开笔记并读取内容",
+        "双链扩展": "顺着笔记链接继续查找", "双链扩展候选": "找到可继续查看的关联笔记",
+        "文件级枚举": "逐篇检查已收录笔记", "提及核验": "检查主题词出现的位置", "停止原因": "为什么结束查找"})[stage] || stage;
+}
+
+function humanTraceItem(stage, item) {
+    if (stage === "停止原因") return humanStopReason(item);
+    if (stage === "入口" && item.indexOf("覆盖性问题") >= 0)
+        return "这是要找完整清单的问题，所以逐篇检查笔记，没有让模型只挑几篇。";
+    if (stage === "入口" && item.indexOf("RAG") >= 0)
+        return "系统会同时按关键词和问题意思查找笔记，再根据找到的原文回答。";
+    if (stage === "文件级枚举") {
+        if (item.indexOf("共 ") >= 0) return item.replace(/共 (\d+) 个文件，其中有正文证据资格 (\d+) 篇（空概念\/实体页与目录页无证据资格）/,
+            "已收录 $1 篇笔记，其中 $2 篇有正文，可以用于回答；空白概念页和目录只帮助找方向");
+        return "检查范围：当前已经收录到索引里的笔记。";
+    }
+    if (stage === "提及核验") return item
+        .replace(/核验主题词：/g, "查找主题词：")
+        .replace(/字面匹配，同义说法未计入——属当前检索到的结果/g, "按词语本身匹配，不会自动扩展近义词")
+        .replace(/正文提及/g, "正文里出现该词")
+        .replace(/标题提及/g, "标题里出现该词")
+        .replace(/双链提及/g, "笔记链接提及")
+        .replace(/目录摘要提及/g, "目录文字提及")
+        .replace(/篇/g, "篇");
+    if (stage === "问题解析") return item.replace("问题类型：", "问题大致属于：")
+        .replace("关键词：", "重点词：").replace("精确词：", "需要原样匹配的词：");
+    if (stage === "目录解析") {
+        if (item.indexOf("失败：") === 0) return "知识目录暂时打不开，系统会改用关键词和意思相近的内容查找。";
+        return item.replace(/目录页：(.+?)；解析出导航候选 (\d+) 个，收窄后送决策模型 (\d+) 个（召回来源：(.+?)）/,
+            "从知识目录中整理出 $2 篇可能相关的笔记，本轮先查看其中 $3 篇")
+            .replace(/候选含空概念\/实体页（仅导航，无正文不作证据），选页后由程序校验证据资格/,
+                "目录里也有空白概念页，它们只帮助找方向；回答只引用有正文的笔记");
+    }
+    if (stage === "选页决策") {
+        var selected = item.match(/第 (\d+) 轮：multi-choice 选中 (\d+) 页（候选 (\d+) 个）：(.*)/);
+        if (selected) return "第 " + selected[1] + " 次查找：从 " + selected[3] + " 篇待查看笔记中选了 " + selected[2] + " 篇" +
+            (selected[4] ? "：" + selected[4].replace(/p\d+/g, "") : "。");
+    }
+    if (stage === "读取页面") return item
+        .replace(/《(.+?)》\（(.+?)\）读取为空页（无正文），仅作导航线索，不作证据/g, "《$1》是空白笔记，只用来找方向，不用于回答")
+        .replace(/《(.+?)》\（知识页\）读取正文 (\d+) 片段，吸收 (\d+) 条证据/g, "打开《$1》，读到 $2 段内容，其中 $3 段可用于回答")
+        .replace(/读取正文 (\d+) 片段/g, "读到 $1 段内容")
+        .replace(/吸收 (\d+) 条证据/g, "$1 段内容可用于回答")
+        .replace(/证据池/g, "已读内容").replace(/不作证据/g, "不用于回答");
+    if (stage === "充分性判断") {
+        var enough = item.match(/(?:证据足够概率|足够概率) ([0-9.]+)/);
+        if (enough && Number(enough[1]) >= 0.8) return "系统判断找到的笔记内容足够回答，不再继续查看。";
+        if (enough) return "目前找到的笔记内容还不够确定答案，系统会继续找相关笔记。";
+        if (/继续扩展概率/.test(item)) return "系统认为有必要继续查看关联笔记。";
+    }
+    if (stage === "双链扩展" || stage === "双链扩展候选") return item
+        .replace(/第 (\d+) 行 \[\[(.+?)\]\] -> 《(.+?)》（第 (\d+) 跳）/g,
+            "在第 $1 行发现指向《$3》的笔记链接（关联第 $4 层）")
+        .replace(/第 (\d+) 行 \[\[(.+?)\]\] -> 《(.+?)》（第 (\d+) 跳，触发方式：双链出链）/g,
+            "在第 $1 行发现指向《$3》的笔记链接（关联第 $4 层）")
+        .replace(/另合并目录未读条目 (\d+) 个作为补充候选（来源=Wiki目录，非双链触发）/,
+            "另外还有 $1 篇目录中的笔记尚未查看，可作为后续查找对象");
+    if (stage === "全文检索") return item.replace(/直接命中 (\d+) 条 \| 空节点线索 (\d+) 条 \| 双链扩展 (\d+) 条（跳数 (\d+)）/,
+        "按关键词找到 $1 处，空白概念页提供 $2 条线索，沿笔记链接又找到 $3 处（最多查看 $4 层关联）");
+    if (stage === "向量检索") return item.replace(/语义召回 (\d+) 条（相似度过滤后有效 (\d+)）/,
+        "按问题意思找到 $1 条相近内容，其中 $2 条与问题足够接近");
+    if (stage === "融合去重排序") return item.replace(/融合候选 (\d+) 条，其中证据资格 (\d+) 条进入回答（空概念\/实体页与目录页不作证据）/,
+        "合并重复笔记后剩下 $1 条，其中 $2 条有正文内容，用来整理回答");
+    if (stage === "回答模型") return item.replace(/模型 (.+?) 基于 (\d+) 条正文证据作答（引用编号经程序校验）/,
+        "回答模型根据 $2 条笔记原文整理答案，引用已核对").replace(/调用失败：/, "暂时无法生成回答：");
+    return item.replace(/multi-choice/g, "自动选择")
+        .replace(/证据足够概率 ([0-9.]+)（阈值 0.8），证据池 (\d+) 条非空正文片段/,
+            "第 $1 项判断：读到了 $2 条有内容的笔记")
+        .replace(/决策模型/g, "自动判断")
+        .replace(/双链/g, "笔记链接")
+        .replace(/出链/g, "链接")
+        .replace(/证据池/g, "已读内容")
+        .replace(/证据资格/g, "可用于回答")
+        .replace(/页面/g, "笔记")
+        .replace(/候选/g, "待查看笔记")
+        .replace(/->/g, "→");
+}
+
+function renderTrace(trace, callLog) {
+    var el = document.getElementById("traceDetails");
+    el.style.display = "";
+    el.open = false;   // 默认折叠：方便核验但不干扰阅读
+    var html = "";
+    if (callLog && callLog.length) {
+        html += '<div class="trace-stage"><div class="trace-stage-name">每轮自动判断记录</div><ul>' +
+            callLog.map(function (c) {
+                return '<li>第 ' + c.round + ' 次：' + (c.status === "ok" ? "判断完成" : "判断没有成功") +
+                    '，用时 ' + (c.latency_ms || 0) + ' 毫秒' +
+                    (c.error ? '；原因：' + esc(c.error) : '') + '</li>';
+            }).join("") + '</ul></div>';
+    }
+    html += (trace || []).map(function (st) {
+        return '<div class="trace-stage"><div class="trace-stage-name">' + esc(humanTraceStage(st.stage)) + '</div><ul>' +
+            (st.items || []).map(function (it) { return '<li>' + esc(humanTraceItem(st.stage, it)) + '</li>'; }).join("") +
+            '</ul></div>';
+    }).join("");
+    document.getElementById("traceBody").innerHTML = html || '<div class="empty-tip">无轨迹</div>';
+}
+
+// ---------- 渲染：命中卡片通用组件 ----------
+
+function groupHitsByArticle(items) {
+    var groups = [], byPath = Object.create(null);
+    (items || []).forEach(function (h) {
+        var key = h.rel_path || h.abs_path || h.title || ("item-" + groups.length);
+        if (!byPath[key]) {
+            byPath[key] = {key: key, title: h.title || key, rel_path: h.rel_path || "", abs_path: h.abs_path || "", note_type: h.note_type || "", items: []};
+            groups.push(byPath[key]);
+        }
+        byPath[key].items.push(h);
+        if (!byPath[key].note_type && h.note_type) byPath[key].note_type = h.note_type;
+    });
+    return groups;
+}
+
+function humanHitKind(kind) {
+    return ({"标题": "标题匹配", "文件名": "笔记名匹配", "别名": "其他名称匹配", "全文精确": "原词匹配",
+        "全文分词": "关键词匹配", "语义": "意思相近", "双链扩展": "沿笔记链接找到", "Wiki目录": "从知识目录打开"})[kind] || kind || "笔记内容";
+}
+
+function renderGroupedHitCards(items, opts) {
+    opts = opts || {};
+    var groups = groupHitsByArticle(items);
+    if (opts.maxGroups) groups = groups.slice(0, opts.maxGroups);
+    return groups.map(function (g) {
+        var hasEvidence = g.items.some(function (h) { return h.is_evidence !== false; });
+        var entries = g.items.map(function (h) {
+            var match = humanHitKind(h.match_type);
+            var source = h.source || "";
+            if (source === "双链扩展") source = "从笔记链接找到";
+            else if (source === "Wiki目录") source = "从知识目录打开";
+            else if (source === "直接命中") source = "按关键词找到";
+            var line = h.start_line != null
+                ? '<div class="meta">' + esc(h.heading_path || "笔记正文") + '（第 ' + h.start_line + '-' + (h.end_line != null ? h.end_line : h.start_line) + ' 行）</div>'
+                : (h.heading_path ? '<div class="meta">' + esc(h.heading_path) + '</div>' : "");
+            var snippet = h.snippet
+                ? h.snippet.map(function (ln) { return "第 " + ln[0] + " 行：" + ln[1]; }).join("\n")
+                : truncText(h.text || "", 600);
+            var number = h.n != null ? '<span class="badge b-neutral">回答依据 [' + esc(h.n) + ']</span>' : "";
+            var channel = (h.channels || []).map(humanChannel).filter(Boolean).join("、");
+            var reason = channel ? ' <span class="badge b-neutral">也通过' + esc(channel) + '找到</span>' : "";
+            return '<div class="hit-entry"><div class="hit-entry-head">' +
+                '<span class="badge ' + (h.source === "双链扩展" ? "b-expand" : "b-match") + '">' + esc(match) + '</span>' +
+                (source ? '<span class="badge b-neutral">' + esc(source) + '</span>' : "") + number + reason +
+                '</div>' + line + '<div class="snippet">' + esc(snippet) + '</div></div>';
+        }).join("");
+        return '<article class="hit-card hit-card-group"><div class="title-row"><span class="h-title">' + esc(g.title) + '</span>' +
+            '<a class="open-link" href="' + esc(fileUrl(g.abs_path)) + '" target="_blank">打开原文</a></div>' +
+            '<div class="hit-group-meta">' + esc(g.rel_path) + ' · ' + g.items.length + ' 段内容' +
+            (g.note_type ? ' · ' + esc(g.note_type) : "") +
+            (hasEvidence ? ' · 有正文，可用于回答' : ' · 用于找方向') + '</div>' + entries + '</article>';
+    }).join("");
+}
+
+// renderHitCard：把一条命中（融合候选/证据片段）渲染成统一卡片。
+// opts.extra：附加说明行（得分构成等）；opts.channels：命中通道；opts.indent：缩进展示。
+function renderHitCard(h, opts) {
+    opts = opts || {};
+    // 命中类型徽章：双链扩展用橙色，其余用绿色
+    var isExpand = h.match_type === "双链扩展" || h.source === "双链扩展";
+    var matchLabel = ({"标题": "标题匹配", "文件名": "笔记名匹配", "别名": "其他名称匹配", "全文精确": "原词匹配", "全文分词": "关键词匹配", "语义": "意思相近", "双链扩展": "沿笔记链接找到"})[h.match_type] || h.match_type;
+    var badge = '<span class="badge ' + (isExpand ? "b-expand" : "b-match") + '">' + esc(matchLabel) + '</span>';
+    // 来源/扩展标注：经哪个空节点关联（expand_via = 经由的节点文件名）
+    var via = h.expand_via ? '<span class="badge b-expand">经 [[' + esc(h.expand_via) + ']] 关联</span>' : "";
+    // 证据资格徽章：空概念/实体页与目录页只作线索
+    var evBadge = h.is_evidence
+        ? '<span class="badge b-match">有正文，可用于回答</span>'
+        : '<span class="badge b-neutral">用于找方向</span>';
+    // 片段原文：检索命中带 snippet（行号+行文本列表），证据片段带 text（整段原文）
+    var snip;
+    if (h.snippet) {
+        snip = h.snippet.map(function (ln) { return "L" + ln[0] + ": " + ln[1]; }).join("\n");
+    } else {
+        snip = truncText(h.text, 400);
+    }
+    var channelLine = opts.channels ? '<div class="score-bar">找到方式：' + esc(opts.channels) + '</div>' : "";
+    var extraLine = opts.extra ? '<div class="score-bar">' + esc(opts.extra) + '</div>' : "";
+
+    return '<div class="hit-card"' + (opts.indent ? ' style="margin-left:16px"' : "") + '>' +
+        '<div class="title-row"><span class="h-title">' + esc(h.title) + '</span>' +
+        '<a class="open-link" href="' + esc(fileUrl(h.abs_path)) + '" target="_blank">打开原文</a></div>' +
+        '<div>' + badge + via + evBadge + '<span class="badge b-neutral">' + esc(h.note_type) + '</span></div>' +
+        '<div class="meta">' + esc(h.heading_path) + '（第 ' + h.start_line + '-' + h.end_line + ' 行） | ' + esc(h.rel_path) + '</div>' +
+        '<div class="snippet">' + esc(snip) + '</div>' + channelLine + extraLine +
+        '</div>';
+}
+</script>
+</body>
+</html>
