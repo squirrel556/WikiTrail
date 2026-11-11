@@ -77,10 +77,6 @@ HOPS_BY_QUESTION_TYPE = {
 # EVIDENCE_TOP_N：回答引用的证据片段条数上限（引用太多会让答案冗长且稀释重点）。
 EVIDENCE_TOP_N = 5
 
-# LLM_ENABLED：LLM 增强开关（默认关，不接付费外部服务）。
-# 关闭时回答为纯抽取式；开启后才可能出现「模型推断」类内容。
-LLM_ENABLED = False
-
 # CONTRAST_MARKERS：转折/限定标记词（marker = 标记）。
 # 证据句子中出现这些词说明原文带条件或提醒，抽取拼装后需提示读者核对原文，避免断章取义。
 CONTRAST_MARKERS = ("并非", "不是", "而不是", "注意", "误区", "误解", "慎用", "避免", "但是", "然而", "除非")

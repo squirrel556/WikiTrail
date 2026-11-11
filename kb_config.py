@@ -163,12 +163,6 @@ WIKI_MAX_HOPS = 2
 # 官方约束单请求最多 255 个选项；候选过多会稀释决策准确率，超限时先用文本预筛缩小。
 WIKI_CANDIDATE_LIMIT = 24
 
-# WIKI_EVIDENCE_PER_PAGE：单个页面最多吸收进证据池的片段数，默认 8
-# （知识页篇幅短，8 片足够覆盖正文；防止长页证据稀释重点）。
-# 模块 5 改造后，页内实际只吸收 WIKI_PAGE_MAX_CHUNKS（3）条分数最高的片段，
-# 本常量保留为「证据总量理论天花板」的推算依据（8 x WIKI_MAX_PAGES = 80 条）。
-WIKI_EVIDENCE_PER_PAGE = 8
-
 # WIKI_ANCHOR_MAX：概念/实体锚点直达的起点页数量上限，默认 5。
 # 锚点（anchor，航海「锚」，引申为固定起点）= 问题里直接命中名字的概念/实体空页，
 # 命中时以它为 Wiki 查找起点沿双链扩展。命中过多说明问题覆盖面广，全部起步会让
@@ -232,8 +226,9 @@ WIKI_EXPAND_POOL_LIMIT = 2000
 
 # WIKI_EVIDENCE_TOTAL_LIMIT：单次问答证据池的片段总数硬上限，默认 80。
 # 名称由来：evidence total = 证据总量，limit = 上限。
-# 作用：限制「证据预算」——每页最多吸收 WIKI_EVIDENCE_PER_PAGE（8）条片段、
-# 最多读 WIKI_MAX_PAGES（10）页，理论上限正好是 8 x 10 = 80 条。若不设总量上限，
+# 作用：限制「证据预算」——每页最多吸收 8 条片段（模块 5 改造后页内实际只取
+# WIKI_PAGE_MAX_CHUNKS（3）条）、最多读 WIKI_MAX_PAGES（10）页，
+# 规划上限正好是 8 x 10 = 80 条。若不设总量上限，
 # 一旦把「每页条数」或「总页数」调大，回答模型提示词就会按
 # EVIDENCE_TEXT_LIMIT（500 字）无限膨胀，token 成本与引用错配风险同步上升。
 # 取值依据：真实库实测「读满 10 页共吸收 60 条（每页约 6 条）」，80 是现有参数

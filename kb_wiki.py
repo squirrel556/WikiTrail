@@ -2738,7 +2738,7 @@ class KBWikiAgent:
                                 else "Wiki目录")
                 # 证据预算（总量上限）：证据池达到 WIKI_EVIDENCE_TOTAL_LIMIT 后不再吸收新片段。
                 # 名称由来：evidence total = 证据总量，limit = 上限；理论天花板是
-                # 「每页 WIKI_EVIDENCE_PER_PAGE（8）条 x 最多 WIKI_MAX_PAGES（10）页」= 80 条，
+                # 「每页 8 条 x 最多 WIKI_MAX_PAGES（10）页」= 80 条（页内实际只取 WIKI_PAGE_MAX_CHUNKS 条），
                 # 单条再由 _trim_chunk_window 压到 800 字，回答模型提示词规模因此有确定上界。
                 # 按读取顺序先到先得（决策模型优先选的页面先占额度）；页面本身仍登记进 visited，
                 # 避免被判定为未读而反复选中。
