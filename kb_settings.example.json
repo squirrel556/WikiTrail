@@ -1,0 +1,16 @@
+{
+  "vault_root": "D:/Notes/MyVault",
+  "excluded_dir_paths": ["Archive/raw-clippings"],
+  "note_type_rules": [
+    ["Wiki/Knowledge", "知识页"],
+    ["Wiki/Concepts", "概念"],
+    ["Wiki/Entities", "实体"],
+    ["Wiki/Index.md", "目录"]
+  ],
+  "llm_api_key": "",
+  "llm_base_url": "https://api.deepseek.com",
+  "llm_model": "deepseek-flash",
+  "dt_api_key": "",
+  "dt_base_url": "",
+  "dt_model": ""
+}

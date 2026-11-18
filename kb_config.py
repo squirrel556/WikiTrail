@@ -4,17 +4,56 @@
 # 本模块集中管理检索系统的所有全局配置：知识库路径、数据目录、排除规则、笔记类型分类规则等。
 # 其他模块统一从这里 import 配置，避免硬编码路径散落各处。
 
+import json
+import os
 from pathlib import Path
+
+# ============== 用户设置 ==============
+
+PROJECT_ROOT: Path = Path(__file__).resolve().parent
+
+# 优先级：环境变量 > kb_settings.json > 默认值。kb_settings.json 不入库，模板见 kb_settings.example.json。
+SETTINGS_FILE: Path = Path(os.environ.get("KB_SETTINGS") or PROJECT_ROOT / "kb_settings.json")
+
+
+def _load_user_settings() -> dict:
+    try:
+        data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"设置文件不是合法 JSON：{SETTINGS_FILE}（{exc}）") from exc
+    if not isinstance(data, dict):
+        raise RuntimeError(f"设置文件顶层必须是 JSON 对象：{SETTINGS_FILE}")
+    return data
+
+
+USER_SETTINGS: dict = _load_user_settings()
+
+
+def _legacy_electron_settings() -> dict:
+    """兼容旧部署：同仓库 Electron 浏览器把模型密钥存在 %APPDATA%/xiaohongshu-browser/settings.json。"""
+    appdata = os.environ.get("APPDATA")
+    if not appdata:
+        return {}
+    try:
+        return json.loads((Path(appdata) / "xiaohongshu-browser" / "settings.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def resolve_setting(env_name: str, key: str, legacy_key: str = "", default: str = "") -> str:
+    """按 环境变量 > kb_settings.json > 旧 Electron 设置 > 默认值 的顺序取一个字符串设置。"""
+    value = os.environ.get(env_name) or USER_SETTINGS.get(key)
+    if not value and legacy_key:
+        value = _legacy_electron_settings().get(legacy_key)
+    return str(value or default).strip()
+
 
 # ============== 路径配置 ==============
 
-# VAULT_ROOT：目标 Obsidian 知识库（vault，即 Obsidian 对一个笔记库目录的称呼）的根目录。
-# 本次范围只包含「小红书」这一个 vault，LLMwiki 不在范围内。
-VAULT_ROOT: Path = Path(r"E:\Obsidian Vault\小红书")
-
-# PROJECT_ROOT：本检索系统（kb_search 子项目）自身所在目录。
-# 用 __file__ 定位，保证无论从哪个工作目录运行脚本都能找到相对路径。
-PROJECT_ROOT: Path = Path(__file__).resolve().parent
+# VAULT_ROOT：主知识库（Obsidian vault 或任意 Markdown 文件夹）的根目录。
+VAULT_ROOT: Path = Path(resolve_setting("KB_VAULT_ROOT", "vault_root", default=str(PROJECT_ROOT / "vault"))).expanduser()
 
 # DATA_DIR：系统生成物（索引库、报告、后续向量库数据）的存放目录。
 # 该目录不属于知识库，且在扫描时会被排除，避免索引递归索引自己。
@@ -38,12 +77,9 @@ EXCLUDED_DIR_NAMES = {".obsidian", "data", ".git", ".trash"}
 # 因此不应把用户可能真实使用的 data/Markdown 文件夹一并排除。
 CUSTOM_VAULT_EXCLUDED_DIR_NAMES = {".obsidian", ".git", ".trash"}
 
-# EXCLUDED_DIR_PATHS：按「相对 vault 根目录的完整目录路径」排除的目录（用户明确指定）。
-# 「WiKi/Agent，抓20篇笔记」是抓取的原始笔记目录，用户要求整个目录不参加索引：
-# 知识页已从这些原始笔记提炼而来，正文证据以知识页为准。
-# 注意：知识页 frontmatter 的「来源笔记」双链原本指向该目录下的同名原始笔记，
-# 原始笔记被排除后这些链接会解析为「指向自身」，索引中标记为 self_link（自引用），不参与关联扩展。
-EXCLUDED_DIR_PATHS = {"WiKi/Agent，抓20篇笔记"}
+# EXCLUDED_DIR_PATHS：按「相对 vault 根目录的完整目录路径」排除的目录，用 / 分隔。
+# 被排除目录里的笔记若被双链引用，链接会解析为 self_link（自引用），不参与关联扩展。
+EXCLUDED_DIR_PATHS = set(USER_SETTINGS.get("excluded_dir_paths", []))
 
 # MARKDOWN_SUFFIXES：只索引 Markdown 笔记文件（后缀名不区分大小写）。
 MARKDOWN_SUFFIXES = {".md", ".markdown"}
@@ -51,19 +87,14 @@ MARKDOWN_SUFFIXES = {".md", ".markdown"}
 
 # ============== 笔记类型分类规则 ==============
 
-# 笔记类型（note_type）用于后续检索过滤与证据资格判断。
-# 分类依据是文件在 vault 中的相对路径前缀，规则从上到下匹配，第一个命中生效。
-#   知识页   —— WiKi/知识页 目录下、有正文的知识整理页，可作为证据来源；
-#   概念     —— WiKi/概念 目录下的空概念节点页，只作检索词/关联线索，不作证据；
-#   实体     —— WiKi/实体 目录下的空实体节点页，同上；
-#   目录     —— WiKi/目录.md 导航目录页，只用于导航，不作主要证据；
-#   原始笔记 —— 其余页面（含 WiKi/Agent，抓20篇笔记 目录下的抓取笔记）。
-NOTE_TYPE_RULES = [
-    ("WiKi/知识页", "知识页"),
-    ("WiKi/概念", "概念"),
-    ("WiKi/实体", "实体"),
-    ("WiKi/目录.md", "目录"),
-]
+# 笔记类型（note_type）决定页面能否作为答案证据：
+#   知识页 —— 有正文的整理页，可作证据；
+#   概念 / 实体 —— 通常是空节点页，只作检索词和关联线索，有正文时才作证据；
+#   目录 —— 导航页，只用于选页，不作证据；
+#   原始笔记 —— 其余页面。
+# NOTE_TYPE_RULES：可选的路径前缀规则，[[前缀, 类型], ...]，第一个命中生效；
+# 都没命中时 classify_note_type 再按目录名和文件名做通用推断。
+NOTE_TYPE_RULES = [tuple(rule) for rule in USER_SETTINGS.get("note_type_rules", [])]
 
 # NOTE_TYPE_FALLBACK：前缀规则都没命中时的默认笔记类型。
 NOTE_TYPE_FALLBACK = "原始笔记"

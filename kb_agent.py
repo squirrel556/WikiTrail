@@ -26,13 +26,9 @@ import urllib.request
 from pathlib import Path
 
 from kb_answer import KBAnswer
+from kb_config import resolve_setting
 
 # ============== 大模型配置 ==============
-
-# SETTINGS_PATH：Electron 应用「设置弹窗」保存接口密钥的设置文件（src/main/settings.ts 写入）。
-# 按项目约束「API 密钥只存储在应用设置页，不硬编码进代码」，本模块只读该文件取密钥，
-# 代码里不出现任何密钥明文。APPDATA 是 Windows 环境变量，指向当前用户的漫游数据目录。
-SETTINGS_PATH = Path(os.environ["APPDATA"]) / "xiaohongshu-browser" / "settings.json"
 
 # MAX_ROUNDS_DEFAULT：默认最大检索轮数上限（防止模型无限制循环检索）。
 MAX_ROUNDS_DEFAULT = 5
@@ -73,25 +69,18 @@ SYSTEM_PROMPT = """你是用户 Obsidian 知识库（LLM Wiki）的检索研究�
 # ============== 应用设置读取 ==============
 
 def load_llm_config() -> dict:
-    """从 Electron 应用设置文件读取大模型配置（只读，不写回）。
+    """读取回答模型（OpenAI 兼容接口，默认 DeepSeek）配置。
 
-    返回字典：api_key（DeepSeek 密钥）/ base_url（接口地址）/ model（模型名）。
-    设置文件由应用的「设置弹窗」维护（settings.json，字段见 src/shared/settings.ts）：
-      llmApiKey —— DeepSeek 密钥；llmBaseUrl —— 接口地址（默认 https://api.deepseek.com）；
-      llmModel —— 模型名（默认 deepseek-flash）。
-    密钥缺失属于系统边界问题（外部服务凭据），直接报错提示用户去应用设置里填写。
+    来源优先级见 kb_config.resolve_setting：环境变量 KB_LLM_API_KEY / KB_LLM_BASE_URL / KB_LLM_MODEL，
+    其次 kb_settings.json 的 llm_api_key / llm_base_url / llm_model。
     """
-    with open(SETTINGS_PATH, "r", encoding="utf-8") as f:
-        s = json.load(f)
-    api_key = (s.get("llmApiKey") or "").strip()
+    api_key = resolve_setting("KB_LLM_API_KEY", "llm_api_key", "llmApiKey")
     if not api_key:
-        raise RuntimeError(
-            f"未配置 DeepSeek 密钥：请在 Electron 应用的「设置」弹窗中填写 llmApiKey（设置文件：{SETTINGS_PATH}）"
-        )
+        raise RuntimeError("未配置回答模型密钥：请设置环境变量 KB_LLM_API_KEY，或在 kb_settings.json 填写 llm_api_key")
     return {
         "api_key": api_key,
-        "base_url": (s.get("llmBaseUrl") or "https://api.deepseek.com").strip(),
-        "model": (s.get("llmModel") or "deepseek-flash").strip(),
+        "base_url": resolve_setting("KB_LLM_BASE_URL", "llm_base_url", "llmBaseUrl", "https://api.deepseek.com"),
+        "model": resolve_setting("KB_LLM_MODEL", "llm_model", "llmModel", "deepseek-flash"),
     }
 
 
@@ -181,23 +170,15 @@ CANDIDATE_TERM_LIMIT = 8
 
 
 def load_dt_config() -> dict:
-    """从 Electron 应用设置文件读取 LingDT 决策模型配置（只读，不写回）。
-
-    返回字典：api_key（DTMaaS 密钥）/ base_url（接口地址）/ model（模型名）。
-    设置文件字段：dtApiKey（必填，用户手工填入）；dtBaseUrl、dtModel 可选（默认取上方常量）。
-    密钥缺失属于系统边界问题（外部服务凭据），直接报错提示用户去设置文件里填写。
-    """
-    with open(SETTINGS_PATH, "r", encoding="utf-8") as f:
-        s = json.load(f)
-    api_key = (s.get("dtApiKey") or "").strip()
+    """读取 LingDT 决策模型配置：环境变量 KB_DT_API_KEY / KB_DT_BASE_URL / KB_DT_MODEL，
+    其次 kb_settings.json 的 dt_api_key / dt_base_url / dt_model。"""
+    api_key = resolve_setting("KB_DT_API_KEY", "dt_api_key", "dtApiKey")
     if not api_key:
-        raise RuntimeError(
-            f"未配置决策模型密钥：请在设置文件中填写 dtApiKey（蚂蚁数科 DTMaaS 平台密钥，设置文件：{SETTINGS_PATH}）"
-        )
+        raise RuntimeError("未配置决策模型密钥：请设置环境变量 KB_DT_API_KEY，或在 kb_settings.json 填写 dt_api_key")
     return {
         "api_key": api_key,
-        "base_url": (s.get("dtBaseUrl") or DT_BASE_URL).strip(),
-        "model": (s.get("dtModel") or DT_MODEL).strip(),
+        "base_url": resolve_setting("KB_DT_BASE_URL", "dt_base_url", "dtBaseUrl", DT_BASE_URL),
+        "model": resolve_setting("KB_DT_MODEL", "dt_model", "dtModel", DT_MODEL),
     }
 
 
