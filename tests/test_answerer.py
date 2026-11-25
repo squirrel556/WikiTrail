@@ -139,3 +139,53 @@ def test_llm_bad_protocol_reports_error():
         return {"action": "search", "query": "xxx"}
     r = answer("问题", _evidence(1), llm=bad)
     assert "未返回 answer 动作" in r.text and r.error
+
+
+# ---------------- W3：insufficient 拆两个字段 + 引用文本与模型实见对齐 ----------------
+
+def test_insufficient_split_model_vs_zero_citation():
+    """W3①：模型声明不足 与 零有效引用 是两件事，不再混在 insufficient 一个字段里。
+
+    旧口径（or not used）会把「模型没声明不足但没引任何证据」和「模型声明了不足」
+    记成同一个 insufficient=True，评测分不清是拒答还是漏引用。
+    insufficient 保留为合成口径（兼容旧消费方），新字段各说各话。
+    """
+    ev = build_evidence(_evidence(1))
+    # 情形 1：模型没声明不足，但零有效引用
+    r = validate_answer({"action": "answer", "answer": "空谈。", "used_evidence": [],
+                         "insufficient": False}, ev)
+    assert r.model_insufficient is False
+    assert r.no_valid_citation is True
+    assert r.insufficient is True                 # 合成口径不变（兼容）
+    # 情形 2：模型声明不足，但有有效引用
+    r2 = validate_answer({"action": "answer", "answer": "依据不足。[1]",
+                          "used_evidence": [1], "insufficient": True}, ev)
+    assert r2.model_insufficient is True
+    assert r2.no_valid_citation is False
+    assert r2.insufficient is True
+    # 情形 3：都正常
+    r3 = validate_answer({"action": "answer", "answer": "结论。[1]",
+                          "used_evidence": [1], "insufficient": False}, ev)
+    assert r3.model_insufficient is False and r3.no_valid_citation is False
+    assert r3.insufficient is False
+
+
+def test_citation_text_truncated_to_model_view():
+    """W3③：citations 的 text 必须与模型实见一致（按 text_limit 截断）。
+
+    旧口径存全文：模型只看到前 text_limit 字，引用核验却拿全文对——
+    模型不可能引用它没见过的后半段。
+    """
+    long_text = "甲" * 1000
+    ev = build_evidence([dict(_evidence(1)[0], text=long_text)])
+    r = validate_answer({"action": "answer", "answer": "结论。[1]",
+                         "used_evidence": [1], "insufficient": False}, ev, text_limit=600)
+    assert r.citations[0]["text"] == long_text[:600]
+    assert r.citations[0]["sentences"] == [long_text[:600]]
+
+
+def test_answer_passes_text_limit_to_citation():
+    """W3③：answer() 的 text_limit 同时约束提示词与 citations，一处定义两处生效。"""
+    ev_dicts = [dict(_evidence(1)[0], text="乙" * 1000)]
+    r = answer("问题", ev_dicts, llm=_fake_llm_action, text_limit=600)
+    assert r.citations[0]["text"] == "乙" * 600

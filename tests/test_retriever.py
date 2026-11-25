@@ -53,6 +53,32 @@ def test_merge_keeps_first_seen_order():
     assert [r.canonical for r in merge([a])] == ["甲", "乙"]
 
 
+# ---------------- W3：合并不丢 confidence、元数据补齐不依赖分数分支 ----------------
+
+def test_merge_preserves_confidence():
+    """W3②：决策模型给的概率（confidence）不能在合并时丢。"""
+    a = [PageRef("RAG", "概念/RAG.md", "concept", 0.75, "term-vector", confidence=0.42)]
+    merged = merge([a])
+    assert merged[0].confidence == 0.42
+
+
+def test_merge_fills_page_fields_outside_score_branch():
+    """W3②：page_path/page_type 补齐不该依赖「分数上涨」——低分来路也可能带元数据。"""
+    a = [PageRef("RAG", "", "", 1.0, "index")]
+    b = [PageRef("RAG", "概念/RAG.md", "concept", 0.75, "term-index")]
+    merged = merge([a, b])
+    assert merged[0].page_path == "概念/RAG.md"
+    assert merged[0].page_type == "concept"
+
+
+def test_merge_confidence_follows_winning_score():
+    """W3②：分数被顶替时，confidence 跟着赢家走（对应同一个来路的把握）。"""
+    a = [PageRef("RAG", "", "", 0.6, "term-vector", confidence=0.42)]
+    b = [PageRef("RAG", "概念/RAG.md", "concept", 0.9, "term-index", confidence=0.95)]
+    merged = merge([a, b])
+    assert merged[0].score == 0.9 and merged[0].confidence == 0.95
+
+
 # ---------------- 索引路 ----------------
 
 

@@ -73,7 +73,9 @@ class AnswerResult:
     invalid_citation—— 文本里出现、但证据池里不存在的编号（越界/编造）；
     invalid_field   —— used_evidence 字段里出现、但证据池里不存在的编号；
     citations       —— 有效引用逐条带出处（文件路径 + 行号，可反查）；
-    insufficient    —— 是否证据不足；
+    model_insufficient —— 模型自己声明的证据不足（拒答意图，W3① 拆出）；
+    no_valid_citation  —— 程序判定：一条有效引用都没有（W3① 拆出）；
+    insufficient    —— 合成口径 = model_insufficient 或 no_valid_citation（兼容旧消费方）；
     invalid_citation_rate —— 越界引用占比（T10 验收指标，理想 < 5%）。
     """
     text: str
@@ -81,6 +83,8 @@ class AnswerResult:
     invalid_citation: list[int] = field(default_factory=list)
     invalid_field: list[int] = field(default_factory=list)
     citations: list[dict] = field(default_factory=list)
+    model_insufficient: bool = False
+    no_valid_citation: bool = False
     insufficient: bool = False
     invalid_citation_rate: float = 0.0
     error: str = ""
@@ -126,6 +130,8 @@ def build_prompt(query: str, evidence: list[Evidence], *, text_limit: int = 600)
 def validate_answer(
     action: dict,
     evidence: list[Evidence],
+    *,
+    text_limit: int = 600,
 ) -> AnswerResult:
     """校验模型作答：标记越界引用、生成可反查的引用列表。
 
@@ -134,15 +140,21 @@ def validate_answer(
     实现自 W2 起委托 kb_citation.compose_with_citations（全仓唯一一份校验，
     kb_agent._compose 同样走它）；本函数只做 Evidence→字典适配与结果映射。
 
+    参数 text_limit（W3③）：与 build_prompt 的截断一致——citations 的 text
+    只保留模型实际看到的前 text_limit 字，引用核验才对得上。
+
     参数 action：模型输出的 action=answer JSON；evidence：证据列表。
     """
-    result = compose_with_citations("", action, [asdict(e) for e in evidence])
+    result = compose_with_citations("", action, [asdict(e) for e in evidence],
+                                    text_limit=text_limit)
     return AnswerResult(
         text=result["text"],
         used_evidence=result["used_evidence"],
         invalid_citation=result["invalid_citation"],
         invalid_field=result["invalid_field"],
         citations=result["citations"],
+        model_insufficient=result["model_insufficient"],
+        no_valid_citation=result["no_valid_citation"],
         insufficient=result["insufficient"],
         invalid_citation_rate=result["invalid_citation_rate"],
     )
@@ -168,7 +180,7 @@ def answer(
     ev = build_evidence(evidence)
     if not ev:
         return AnswerResult(text="知识库未找到足够依据：本次检索没有可用原文证据。",
-                            insufficient=True)
+                            insufficient=True, no_valid_citation=True)  # 模型没跑，只有程序判定
 
     messages = build_prompt(query, ev, text_limit=text_limit)
     if llm is None:
@@ -183,10 +195,12 @@ def answer(
     except Exception as exc:
         # 回答模型失败：明确报错，不假装已作答（引用校验无从谈起）
         return AnswerResult(text=f"回答模型调用失败：{exc}", insufficient=True,
-                            error=str(exc))
+                            no_valid_citation=True, error=str(exc))
 
     if not isinstance(action, dict) or action.get("action") != "answer":
         return AnswerResult(text="回答模型未返回 answer 动作", insufficient=True,
+                            no_valid_citation=True,
                             error="模型输出不符合 action=answer 协议")
 
-    return validate_answer(action, ev)
+    # W3③：同一个 text_limit 同时约束提示词与 citations——一处定义两处生效。
+    return validate_answer(action, ev, text_limit=text_limit)

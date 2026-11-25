@@ -1213,6 +1213,18 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 
 ---
 
+## W3 · 决议/作答三处数据保真 bug（✅ 已完成 2026-11-26，V2 整改第 3 票）
+
+> 票源：docs/WIKI-LINE-REFACTOR-V2.md §2 W3（先红测试后修）。
+
+- ①insufficient 拆字段：kb_citation.compose_with_citations 新增 **model_insufficient**（模型声明的拒答意图）与 **no_valid_citation**（程序判定的零有效引用）两个返回键；insufficient 保留合成口径，kb_wiki 等旧消费方零改动。AnswerResult 同步加两字段；answerer 三条早退路径（无证据/模型失败/协议不符）如实标 no_valid_citation=True（模型没跑或没说，只有程序判定）。
+- ②retriever.merge 丢 confidence：构造 PageRef 时带上 ref.confidence；分数被顶替时 confidence 跟着赢家走；page_path/page_type 补齐移出「分数上涨」分支（只在为空时填，不覆盖已有值）。
+- ③citations 全文 vs 模型实见：kb_citation 的 citations["text"] 按 text_limit 截断；answerer.validate_answer 增加 text_limit 参数（默认 600，与 build_prompt 一致），answer() 把同一个 text_limit 同时传给提示词与校验——一处定义两处生效。
+- 红测试先行：6 条新测试（test_answerer 3 + test_retriever 3）修复前全红（insufficient 混淆 / confidence 丢成 1.0 / citations text 存全文 1000 字），修复后全绿。
+- 验收：pytest **335 passed**（329+6）。
+
+---
+
 ## 建议节奏
 
 | 阶段 | Tickets | 产出 |

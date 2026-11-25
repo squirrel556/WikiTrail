@@ -49,9 +49,12 @@ def compose_with_citations(query: str, action: dict, evidence: list,
       used_evidence     —— 文本里实际引用且真实存在的编号（去重排序）；
       invalid_citation  —— 文本里出现、但证据池里不存在的编号（越界/编造）；
       invalid_field     —— used_evidence 字段里越界的编号；
-      insufficient      —— 是否证据不足（模型判定或没有任何有效引用）；
+      model_insufficient —— 模型自己声明的证据不足（W3① 拆出：拒答意图）；
+      no_valid_citation  —— 程序判定的零有效引用（W3① 拆出：漏引用）；
+      insufficient      —— 合成口径 = model_insufficient 或 no_valid_citation（兼容旧消费方）；
       invalid_citation_rate —— 越界引用占比（分母 = 文本引用 ∪ 字段声明，分母 0 记 0）；
-      citations         —— 有效引用逐条带出处（文件路径 + 行号，可回查核验）。
+      citations         —— 有效引用逐条带出处（文件路径 + 行号，可回查核验）；
+                          条目 text 与模型实见同长（按 text_limit 截断，W3③）。
     """
     text = (action.get("answer") or "").strip()
     valid = {h["n"] for h in evidence}
@@ -65,7 +68,12 @@ def compose_with_citations(query: str, action: dict, evidence: list,
     field_nums = _field_numbers(action)
     invalid_field = [n for n in field_nums if n not in valid]
 
-    insufficient = bool(action.get("insufficient")) or not used
+    # W3①：拆成两个字段——「模型声明不足」与「零有效引用」是两件事；
+    # 旧口径 or not used 会把拒答和漏引用混成一个布尔，评测分不清。
+    # insufficient 保留合成口径，kb_wiki 等旧消费方不感知变化。
+    model_insufficient = bool(action.get("insufficient"))
+    no_valid_citation = not used
+    insufficient = model_insufficient or no_valid_citation
 
     # 越界率：越界编号数 / 全部引用编号数（文本 + 字段），分母为 0 时记 0
     total_refs = len(set(cited_all) | set(field_nums))
@@ -89,13 +97,15 @@ def compose_with_citations(query: str, action: dict, evidence: list,
             "source": h.get("source"),
             "expand_via": h.get("expand_via"),
             "score": h.get("score"),
-            "text": h["text"],
+            "text": h["text"][:text_limit],  # W3③：与模型实见同长，不拿全文做核验
             "sentences": [h["text"][:text_limit]],
         })
 
     return {
         "text": text,
         "insufficient": insufficient,
+        "model_insufficient": model_insufficient,
+        "no_valid_citation": no_valid_citation,
         "used_evidence": used,
         "invalid_citation": invalid_text,
         "invalid_field": invalid_field,

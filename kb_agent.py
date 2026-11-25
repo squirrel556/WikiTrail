@@ -451,11 +451,11 @@ class KBAgent:
 
     @staticmethod
     def _compose(query: str, answer_action: dict, evidence: list) -> dict:
-        """把模型的作答动作组装成最终回答，并校验引用编号真实存在（防模型编造引用）。
+        """把模型的作答动作组装成最终回答（校验统一走 kb_citation，W2 起）。
 
         参数 query：问题原文；answer_action：模型的 action=answer 动作；evidence：全局证据池。
-        返回：{text, insufficient, used_evidence, invalid_citation, invalid_field,
-               invalid_citation_rate, citations}
+        返回：{text, insufficient, model_insufficient, no_valid_citation, used_evidence,
+               invalid_citation, invalid_field, invalid_citation_rate, citations}
           text        —— 回答文本（模型归纳作答，含 [n] 引用编号，编造编号原样保留）；
           insufficient—— 是否证据不足（模型判定或未引用任何证据）；
           used_evidence —— 实际引用到的（真实存在的）证据编号；

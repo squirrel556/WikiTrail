@@ -190,7 +190,14 @@ def from_terms(
 
 
 def merge(groups: list) -> list:
-    """合并多路结果：同名页面只留一条，取最高分，但保留所有来路。"""
+    """合并多路结果：同名页面只留一条，取最高分，但保留所有来路。
+
+    W3② 修正两件事：
+      - confidence 必须带过来（决策模型给的概率，丢了一路就白算了）；
+        分数被顶替时 confidence 跟着赢家走——它描述「赢家那个来路」的把握。
+      - page_path / page_type 的补齐不依赖「分数上涨」：低分来路（如 term-index）
+        也带着元数据，只在字段为空时填，不覆盖已有值。
+    """
     best: dict[str, PageRef] = {}
     order: list[str] = []
     for refs in groups:
@@ -198,13 +205,16 @@ def merge(groups: list) -> list:
             cur = best.get(ref.canonical)
             if cur is None:
                 best[ref.canonical] = PageRef(ref.canonical, ref.page_path, ref.page_type,
-                                              ref.score, ref.via)
+                                              ref.score, ref.via, ref.confidence)
                 order.append(ref.canonical)
             else:
                 if ref.score > cur.score:
                     cur.score = ref.score
-                    cur.page_path = cur.page_path or ref.page_path
-                    cur.page_type = cur.page_type or ref.page_type
+                    cur.confidence = ref.confidence
+                if not cur.page_path and ref.page_path:
+                    cur.page_path = ref.page_path
+                if not cur.page_type and ref.page_type:
+                    cur.page_type = ref.page_type
                 if ref.via not in cur.via.split("+"):
                     cur.via = f"{cur.via}+{ref.via}"
     return [best[n] for n in order]
