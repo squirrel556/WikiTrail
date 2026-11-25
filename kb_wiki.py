@@ -32,13 +32,14 @@
 #   - 候选 ID 与文件路径由程序校验，不允许模型自由生成路径；
 #   - 原文证据必须来自实际读取且非空的 Markdown 正文；空概念/实体页只作导航候选，不作证据。
 #
-# LingDT-Decision API（官方文档 https://maas.antdigital.com/docs/lingdt-decision-api-guide ）：
+# 决策接口协议（/v1/systemone，与厂商无关；地址与模型名在 kb_settings.json / 环境变量里配）：
 #   POST {base_url}/v1/systemone，请求体 {model, state, questions, options.dag.edges}；
 #   题型四种：choice 单选 / noul 判断（0~1 概率）/ score 打分 / multi-choice 多选（返回 choices 数组）；
 #   DAG：edges 的 key 是下游问题 id，depends 是其依赖的上游问题 id，上游答案自动注入下游判断；
 #   响应：answers 平铺 + usage（input_tokens/output_tokens）+ errorCode（0 成功，非 0 业务错误
 #   带 errorDesc）+ warnings + layers（DAG 分层执行证据）；
-#   约束（免费期间）：单请求 16K 上下文、32 个问题、255 个选项、DAG 深度 4 层。
+#   约束（云端免费期间）：单请求 16K 上下文、32 个问题、255 个选项、DAG 深度 4 层。
+# 实现与厂商隔离见 kb_core/decision/；本文件只调 kb_agent.lingdt_decide 这个转发函数。
 #
 # 覆盖性问题（「有多少篇 / 全部有哪些 / 所有笔记中」）单独走全量枚举 + 全文扫描核验，
 # 不让决策模型抽样选页，也不只取向量 Top-K（见 run_coverage）。
@@ -102,9 +103,11 @@ from kb_indexer import segment_text
 from kb_migrate import MIN_ANCHOR_TERM_LEN
 from kb_parser import clean_display_text, parse_markdown, strip_wikilink_markup
 from kb_chunker import build_chunks
+from kb_citation import compose_with_citations
+from kb_graph import LinkGraph
+from kb_wiki_search import WikiSearch, parse_terms
 from kb_agent import (
     EVIDENCE_TEXT_LIMIT,
-    KBAgent,
     chat_completion,
     lingdt_decide,
     load_dt_config,
@@ -340,9 +343,15 @@ class KBWikiAgent:
     """
 
     def __init__(self, engine):
-        # engine：KBAnswer 混合检索引擎单例（全文检索器 searcher / 向量检索器 vector），
-        # 本流程仅在「目录缺失回退」「决策 API 失败回退」时用它做一次性混合检索
+        # engine 只提供底座资源：索引库路径 + 向量检索器（KBVectorStore）。
+        # 检索/融合/图结构/引用校验全部由 Wiki 线自己的模块承担：
+        #   kb_wiki_search.WikiSearch —— 四路直接命中 + 向量 + 自带融合打分
+        #   kb_graph.LinkGraph        —— 出链 / 回链 / 入度
+        #   kb_citation               —— 引用校验（与 RAG 线同一套红线，各自调用）
         self.engine = engine
+        self.db_path = Path(engine.db_path)
+        self.retrieval = WikiSearch(self.db_path, getattr(engine, "vector", None))
+        self.graph = LinkGraph(self.db_path)
         # _vec_chunk_cache：本次问答的「片段向量相似度」缓存，结构 (rel_path, seq) -> 余弦分。
         # 名称由来：vec = vector（向量），chunk = 片段，cache = 缓存。
         # 作用：页内片段打分（_score_chunk）要用「问题向量与该片段的相似度」这项信号，
@@ -733,6 +742,12 @@ class KBWikiAgent:
         visited = {}             # 已访问页面 rel_path -> {"title", "hop", "via"}
         excluded = set()         # 空选换批：多选为空时被移出后续候选池的 rel_path（防止每轮重复同一批候选）
         rounds = []              # 每轮过程记录
+        # 每轮真正送给决策模型的候选快照（评测口径的唯一来源）：
+        # 以前评测脚本自己复现一遍候选构造逻辑（_parse_directory + _rank_options），
+        # 复现永远会和生产漂移——实测就漂了：评测把空锚点页当候选塞进去，生产不收，
+        # 于是 recall@24 报 89% 而真实命中 86%，两个数根本不是同一批候选上算的。
+        # 现在生产流程自己把候选记下来，评测只读这份快照，不再复现。
+        candidate_snapshot = []
         expansions_all = []      # 双链扩展溯源记录（来源页 -> 链接行号 -> 目标页）
         stop_reason = None
         total_usage = {"input_tokens": 0, "output_tokens": 0}
@@ -889,6 +904,17 @@ class KBWikiAgent:
             for i, c in enumerate(cands):
                 c["pid"] = f"p{i + 1}"
                 pid_map[c["pid"]] = c
+            # 记录本批候选（决策模型本轮实际看到的选项）。聚合选项按其成员展开：决策模型
+            # 在选项描述里看得到成员标题，选中后程序就展开读这几个成员页，成员都算「已送达」。
+            candidate_snapshot.append({
+                "round": round_no,
+                "batch": batch_no,
+                "paths": sorted({
+                    m["rel_path"]
+                    for c in cands
+                    for m in (c["aggregate"]["members"] if c.get("aggregate") else [c])
+                }),
+            })
             remaining_pages = max_pages - (len(visited) - anchor_read_n)   # 预读的空锚点页不占读页预算
 
             # 3.2 调用 LingDT 决策（enough 判断 / expand 判断 / select_pages 多选，DAG 依赖）
@@ -1155,6 +1181,7 @@ class KBWikiAgent:
                 "fallback_reason": fallback_reason,
             },
             "rounds": rounds,
+            "candidate_snapshot": candidate_snapshot,
             "stop_reason": stop_reason,
             "completeness": "完整" if complete else "证据可能不完整",
             "evidence": evidence,
@@ -1534,13 +1561,13 @@ class KBWikiAgent:
         """向量路召回：Qdrant 片段级检索前 150 条，聚合到文件后按最高余弦分排序。
 
         名称由来：vector = 向量（bge-small 嵌入后的语义检索），route = 一路。
-        engine.vector 是 KBVectorStore（Qdrant 本地嵌入模式的封装），其 search(query, limit)
+        self.retrieval.vector_hits 内部包装 KBVectorStore（Qdrant 本地嵌入模式），其 search(query, limit)
         返回片段命中列表，每项含 rel_path（所属文件）、seq（片段序号）、score（余弦相似度）。
         聚合口径（规范「top 150 个 chunk，聚合到文件取最大分」）：
         一个页面有多个片段命中时只保留最高分，避免长文档因片段多而占优。
         """
         best = {}
-        for h in self.engine.vector.search(query, limit=WIKI_RECALL_VECTOR_LIMIT):
+        for h in self.retrieval.vector_hits(query, limit=WIKI_RECALL_VECTOR_LIMIT):
             rel = h["rel_path"]
             score = float(h["score"])
             if score > best.get(rel, -2.0):
@@ -1674,7 +1701,7 @@ class KBWikiAgent:
         True 时把向量路排到第一路，让 RRF 更偏向语义召回。
         返回：(ordered, options)——ordered 是全序候选（含聚合占位项），options 是本批 24 个选项。
         """
-        kws = self.engine.searcher.parse_query(query)["keywords"]
+        kws = parse_terms(query)
         n_kw = max(1, len(kws))
         hits = self._content_hits(query)
         fts_route = self._recall_fts_route(query)
@@ -2080,8 +2107,7 @@ class KBWikiAgent:
         raw：问题原文；term：该组共有的归一化词条。
         返回 {file_id: 命中关键词个数}。
         """
-        kws = [k for k in self.engine.searcher.parse_query(raw)["keywords"]
-               if k.casefold() != term]
+        kws = [k for k in parse_terms(raw) if k.casefold() != term]
         ids = [r["id"] for r in group]
         placeholders = ",".join("?" for _ in ids)
         # 每个实体最多取 WIKI_ANCHOR_BACKLINK_LIMIT 条回链参与打分：整体 LIMIT 按「实体数 x 12」，
@@ -2117,8 +2143,6 @@ class KBWikiAgent:
         参数 query：用户问题，用于取正文关键词命中表（命中表由 _content_hits 缓存，不会重复查库）。
         溯源（via）记录「锚点名 <- 来源页第 N 行 [[锚点名]]」，满足「扩展路径可回链核验」红线。
         """
-        con = sqlite3.connect(str(self.engine.db_path))
-        con.row_factory = sqlite3.Row
         out, seen = [], set()
         # 正文关键词命中表（与模块 2 同一份缓存）：用来给回链页排序——正文里真的讨论过问题
         # 关键词的页面，比「只在标题里被链接」的页面更值得先读
@@ -2128,32 +2152,19 @@ class KBWikiAgent:
             # 取回链页（来源页 -> 锚点页的双链记录）。LIMIT 是「考察上限」：枢纽锚点可能有
             # 上千条回链，这里只取前 ANCHOR_BACKLINK_FETCH（200）条做排序，再选最相关 12 条入池，
             # 保证单个锚点的开销是常数级，不随全库规模增长。
-            rows = con.execute(
-                "SELECT f.id, f.rel_path, f.abs_path, f.title, f.note_type, f.is_empty, "
-                "l.line_no, l.alias "
-                "FROM links l JOIN files f ON f.id=l.file_id "
-                "WHERE l.resolved_file_id=(SELECT id FROM files WHERE rel_path=?) "
-                "AND l.status='resolved' AND l.is_embed=0 "
-                "ORDER BY l.line_no LIMIT ?",
-                (a["rel_path"], ANCHOR_BACKLINK_FETCH)).fetchall()
+            rows = self.graph.backlinks(a["rel_path"], limit=ANCHOR_BACKLINK_FETCH)
             # 过滤：已访问页、目录页（目录只做导航，不作起步候选）
             cand = [r for r in rows if r["rel_path"] not in visited and r["note_type"] != "目录"]
             cand = [r for r in cand if r["rel_path"] not in seen]
             if not cand:
                 continue
-            # 来源页自身的入度（被多少条双链指向）：一次 IN 点查取回，作为「页面在库里的
-            # 核心程度」先验；查询行数不超过 cand 数，不构成 N+1
-            src_ids = [r["id"] for r in cand]
-            in_deg = {}
-            for row in con.execute(
-                    "SELECT resolved_file_id AS fid, COUNT(1) AS c FROM links "
-                    "WHERE resolved_file_id IN (" + ",".join("?" for _ in src_ids) + ") "
-                    "AND status='resolved' AND is_embed=0 GROUP BY resolved_file_id", src_ids):
-                in_deg[row["fid"]] = row["c"]
+            # 来源页自身的入度（被多少条双链指向）：LinkGraph 一次 GROUP BY 点查取回，
+            # 作为「页面在库里的核心程度」先验；查询行数不超过 cand 数，不构成 N+1
+            in_deg = self.graph.in_degrees([r["rel_path"] for r in cand])
             # 排序口径（模块 1 第 4 点）：正文关键词命中次数降序 -> 来源页入度降序 -> 行号升序
             # （行号升序保证同分时按双链在原文出现的先后排，结果稳定可复现）
             cand.sort(key=lambda r: (-content_hits.get(r["rel_path"], (0, set()))[0],
-                                     -in_deg.get(r["id"], 0), r["line_no"]))
+                                     -in_deg.get(r["rel_path"], 0), r["line_no"]))
             for lr in cand[:WIKI_ANCHOR_BACKLINK_LIMIT]:
                 t_rel = lr["rel_path"]
                 seen.add(t_rel)
@@ -2174,7 +2185,6 @@ class KBWikiAgent:
                             "link_line": lr["line_no"], "target_name": lr["alias"] or anchor_title,
                             "backlink": True},
                 })
-        con.close()
         return out
 
     def _content_hits(self, query: str) -> dict:
@@ -2213,7 +2223,7 @@ class KBWikiAgent:
         # 问答内缓存：本实例是「一次问答一个实例」，同一 query 的结果在 5 轮决策里直接复用
         if self._content_hits_cache is not None and self._content_hits_cache[0] == query:
             return self._content_hits_cache[1]
-        kws = self.engine.searcher.parse_query(query)["keywords"]
+        kws = parse_terms(query)
         if not kws:
             self._content_hits_cache = (query, {})
             return {}
@@ -2315,7 +2325,7 @@ class KBWikiAgent:
         Python 的 sorted 是稳定排序，同分候选保持原有先后顺序
         （双链扩展候选在前、目录补候选在后的相对次序不被打乱）。
         """
-        kws = self.engine.searcher.parse_query(query)["keywords"]
+        kws = parse_terms(query)
         content_hits = self._content_hits(query)
 
         def score(c):
@@ -2363,7 +2373,7 @@ class KBWikiAgent:
 
         # 阶段一：廉价粗筛。正文命中集合来自 chunks_fts（_content_hits，查询代价与目录规模无关），
         # 标题层用关键词子串判断；两者都只做一次遍历，不做字典加工与排序
-        kws = self.engine.searcher.parse_query(query)["keywords"]
+        kws = parse_terms(query)
         body_hits = self._content_hits(query)
         coarse, taken = [], set()
         for c in entries:
@@ -2394,13 +2404,12 @@ class KBWikiAgent:
           1. 词汇鸿沟 —— 问题问法与目录标题用词不同（「怎么把检索做得更准」与
              目录标题「混合检索优化」）；
           2. 正文细节 —— 人名、工号、日期、数字只出现在正文深处，标题层命中为 0。
-        做法：复用「RAG 检索」的检索与融合口径（不另造一套打分标准）：
-          engine.searcher（KBSearch 全文检索器）用 search 方法做全文/标题/别名检索，
-            参数 hops=0、expand_links=False —— 沿双链扩展是 LLM Wiki 循环自己的职责，
-            这里只要「直接相关页面」；
-          engine.vector（KBVectorStore 向量检索器）用 search 方法做语义相似度召回；
-          engine._fuse（KBAnswer 融合排序方法）把两路结果合并打分排序，
-            顺带给出每条的 is_evidence 证据资格标注（空节点/目录页为 False）。
+        做法：由 Wiki 线自己的检索模块完成（kb_wiki_search.WikiSearch，不再借 RAG 引擎）：
+          text_hits 做全文/标题/别名四路直接命中 —— 只取直接相关页面，沿双链扩展是
+            LLM Wiki 循环自己的职责（_expand_candidates 负责）；
+          vector_hits（内部包 KBVectorStore 向量检索器）做语义相似度召回；
+          fuse 把两路结果合并打分排序，顺带给出每条的 is_evidence 证据资格标注
+            （空节点/目录页为 False）；retrieve 是这三步的组合入口。
         融合结果是「片段级」的（同一页面可能有多个片段命中），这里：
           1. 按 rel_path 去重成「页面级」候选，同页多片段只留排序最前的一条作代表；
           2. 只保留有证据资格的页面（空概念/实体页、目录页不作候选，与证据红线一致）；
@@ -2408,15 +2417,8 @@ class KBWikiAgent:
              便于直接并入同一个候选池（hybrid_pinned 标记供主流程第 3.1 步分组排序）。
         返回：页面级候选列表（hop=0、via=None，表示「目录外直接召回」，不是双链扩展）。
         """
-        # q：问题解析结果（关键词 / 问题类型），_fuse 需要它按问题类型取文本与语义权重
-        q = self.engine.searcher.parse_query(query)
-        # 全文通道：只取直接命中（hops=0 且不展开双链），召回条数按 HYBRID_SUPPLEMENT_RECALL
-        text_result = self.engine.searcher.search(
-            query, limit=HYBRID_SUPPLEMENT_RECALL, hops=0, expand_links=False)
-        # 向量通道：语义相似度召回（集合不存在时 vector.search 内部直接返回空列表）
-        vec_hits = self.engine.vector.search(query, limit=HYBRID_SUPPLEMENT_RECALL)
-        # 融合排序：与「RAG 检索」同一口径（得分、匹配类型、证据资格都来自这里）
-        fused = self.engine._fuse(q, text_result, vec_hits)
+        # 两路召回（直接命中 + 向量）交给 Wiki 线自己的融合器打分
+        fused = self.retrieval.retrieve(query, limit=HYBRID_SUPPLEMENT_RECALL)
 
         out, seen = [], set()
         for h in fused:
@@ -2452,8 +2454,7 @@ class KBWikiAgent:
         检索复用 KBAnswer 融合排序（与 RAG 同一口径），去重到文件级，
         每个文件作为一个可读取页面（hop=0，via=None，回退来源在 recall_source 标注）。
         """
-        agent = KBAgent(self.engine)
-        items = agent._retrieve(query, set())
+        items = self.retrieval.evidence(query, set())
         out, seen = [], set()
         for h in items:
             if h["rel_path"] in seen:
@@ -2470,8 +2471,7 @@ class KBWikiAgent:
 
     def _fallback_retrieve(self, query: str, evidence_keys: set) -> list:
         """决策 API 失败后的回退取证：一次性混合检索（不选页、不扩展），返回证据片段。"""
-        agent = KBAgent(self.engine)
-        return agent._retrieve(query, evidence_keys)
+        return self.retrieval.evidence(query, evidence_keys)
 
     # ============== LingDT 决策 ==============
 
@@ -2531,11 +2531,37 @@ class KBWikiAgent:
 
         latency_ms = int((time.time() - start) * 1000)
         usage = resp.get("usage") or {}
-        dt_calls.append({"round": round_no, "status": "ok", "model": dt_cfg["model"],
-                         "latency_ms": latency_ms, "usage": dict(usage), "error": None})
 
         # 按官方文档 4.2 校验答案完整性与合法性（无效候选 ID 丢弃；整体不可用视为调用失败）
         valid, problems = validate_dt_answers(questions, resp.get("answers") or {})
+
+        # 保存本轮决策的完整证据，两件事成对记录：
+        #   layers  —— 模型「看到了什么」（state 原文 + 每题候选描述 + 注入的上游答案）
+        #   answers —— 模型「选了什么」（含 confidence / probabilities）
+        # 排查「选错页 / 漏选同名实体 / 过早停止」时不必再重跑一遍；
+        # layers 里的 request 只含 state 与 questions，不含鉴权头，可安全落盘。
+        dt_calls.append({
+            "round": round_no,
+            "status": "ok" if ("enough" in valid and "select_pages" in valid) else "partial",
+            "model": dt_cfg["model"],
+            "latency_ms": latency_ms,
+            "usage": dict(usage),
+            "error": None,
+            "answers": valid,
+            "problems": problems,
+            "layers": [
+                {
+                    "index": layer.get("index"),
+                    "questions": layer.get("questions"),
+                    "new_state_keys": layer.get("new_state_keys"),
+                    "latency_ms": layer.get("latencyMs"),
+                    "attempts": layer.get("attempts"),
+                    "request": layer.get("request"),
+                }
+                for layer in (resp.get("layers") or [])
+            ],
+        })
+
         if "enough" not in valid or "select_pages" not in valid:
             return None, "响应答案缺失或不合法：" + "；".join(problems)
         resp = {**resp, "answers": valid}
@@ -2567,7 +2593,7 @@ class KBWikiAgent:
 
         名称由来：chunk = 片段（kb_chunker 切出的一段正文），vector = 向量，scores = 分数。
         返回结构：{(rel_path, seq): 余弦分}，供 _score_chunk 的 vector 信号查表用。
-        做法：复用 engine.vector（KBVectorStore 向量检索器）的 search 方法做一次片段级语义检索
+        做法：self.retrieval.vector_hits（内部包 KBVectorStore）做一次片段级语义检索
         （Qdrant 里每个点就是一个片段，payload 带 rel_path 与 seq 两个字段），
         只取前 WIKI_CHUNK_VECTOR_RECALL（200）条最佳匹配片段：页内打分要的是「该片段与本问题
         的相似度」，没进前 N 名的片段说明相似度很低，该信号记 0（这是该信号未召回的明确处理，
@@ -2577,7 +2603,7 @@ class KBWikiAgent:
         if self._vec_chunk_cache is not None:
             return self._vec_chunk_cache
         scores = {}
-        for h in self.engine.vector.search(query, limit=WIKI_CHUNK_VECTOR_RECALL):
+        for h in self.retrieval.vector_hits(query, limit=WIKI_CHUNK_VECTOR_RECALL):
             scores[(h["rel_path"], h["seq"])] = float(h["score"])
         self._vec_chunk_cache = scores
         return scores
@@ -2590,8 +2616,8 @@ class KBWikiAgent:
         为什么不能从头截断：kb_chunker 的单块阈值是 2000 字，命中词可能落在第 1500 字处，
         从头截 800 字会把答案依赖的那句话切掉；以命中词为锚点开窗口才能保住关键内容。
         参数 ch：kb_chunker.Chunk 数据类实例（属性 text 片段原文、start_line/end_line 原文件行号、
-                  seq 片段序号）；参数 kws：问题关键词列表（engine.searcher.parse_query 的 keywords
-                  字段），用于定位窗口锚点；参数 doc：kb_parser.ParsedDoc 实例，提供 body_lines
+                  seq 片段序号）；参数 kws：问题关键词列表（kb_wiki_search.parse_terms 的结果），
+                  用于定位窗口锚点；参数 doc：kb_parser.ParsedDoc 实例，提供 body_lines
                   （保留换行符的正文原始行）与 body_start_line（正文首行行号）两个属性。
         参数 limit：窗口字数上限（默认 WIKI_CHUNK_MAX_CHARS=800）。
         返回 (window_text, start_line, end_line)：窗口原文与窗口在原文件中的真实起止行号。
@@ -2703,8 +2729,8 @@ class KBWikiAgent:
         返回：(read_desc 读页描述列表, new_items 新增证据, exp 扩展溯源记录)。
         """
         read_desc, new_items, exp = [], [], []
-        # kws：问题关键词（来自 engine.searcher.parse_query 的 keywords 字段，与索引侧同一套 jieba 分词）
-        kws = self.engine.searcher.parse_query(query)["keywords"] if query else []
+        # kws：问题关键词（来自 kb_wiki_search.parse_terms，与索引侧同一套 jieba 分词）
+        kws = parse_terms(query) if query else []
         # is_definition：是否定义型问题，决定页内位置信号是否给定义句式加分
         is_definition = bool(DEFINITION_QUERY_RE.search(query))
         # vec_scores：向量相似度查找表（本次问答缓存，第一次调用才真正查 Qdrant）
@@ -2797,7 +2823,7 @@ class KBWikiAgent:
                         prev["score"] = max(prev["score"], item["score"])   # 取两段中较高分
                         continue
                     merged.append(item)
-                # 统一编号：n 按证据池当前总数连续分配（KBAgent._compose 用它校验引用是否真实存在）
+                # 统一编号：n 按证据池当前总数连续分配（compose_with_citations 用它校验引用是否真实存在）
                 for item in merged:
                     item["n"] = len(evidence) + len(new_items) + 1
                     new_items.append(item)
@@ -2828,20 +2854,11 @@ class KBWikiAgent:
         按 links.line_no 升序取页面里靠前的链接——保留原有「来源页 -> 链接行号」溯源语义，
         其余过滤（去重、跳过目录页、跳数上限）逻辑完全不变。
         """
-        con = sqlite3.connect(str(self.engine.db_path))
-        con.row_factory = sqlite3.Row
         out, seen = [], set()
         for rel, info in visited.items():
-            row = con.execute("SELECT id FROM files WHERE rel_path=?", (rel,)).fetchone()
-            if row is None:
-                continue
             # LIMIT 放在 SQL 层：先按行号取前 N 条，再在 Python 侧做去重/目录页/跳数过滤，
             # 避免把超大枢纽页的全部出链读进内存（真实库单页最大 337 条，不触发截断）
-            link_rows = con.execute(
-                "SELECT l.target_name, l.line_no, f.rel_path, f.abs_path, f.title, f.note_type, f.is_empty "
-                "FROM links l JOIN files f ON f.id=l.resolved_file_id "
-                "WHERE l.file_id=? AND l.status='resolved' AND l.is_embed=0 "
-                "ORDER BY l.line_no LIMIT ?", (row["id"], WIKI_EXPAND_PER_PAGE_LIMIT)).fetchall()
+            link_rows = self.graph.out_links(rel, WIKI_EXPAND_PER_PAGE_LIMIT)
             for lr in link_rows:
                 t_rel = lr["rel_path"]
                 if t_rel in seen or t_rel in visited:
@@ -2866,7 +2883,6 @@ class KBWikiAgent:
                     "via": {"via_title": info["title"], "via_rel_path": rel,
                             "link_line": lr["line_no"], "target_name": lr["target_name"]},
                 })
-        con.close()
         return out
 
     # ============== 回答组装 ==============
@@ -2875,12 +2891,12 @@ class KBWikiAgent:
         """两遍裁剪把证据池压到 WIKI_EVIDENCE_MAX_CHARS 以内（模块 5 第 3 点）。
 
         名称由来：budget = 预算（送给回答模型的原文总字数额度），evidence = 证据池。
-        计数口径：KBAgent._compose 拼提示词时每条原文只取前 EVIDENCE_TEXT_LIMIT（500）字，
+        计数口径：compose_with_citations 拼提示词时每条原文只取前 EVIDENCE_TEXT_LIMIT（500）字，
         因此预算按 min(len(text), EVIDENCE_TEXT_LIMIT) 计算，与真正送进模型的内容一致。
         第一遍：按 rel_path 分组，每组只保留 score 最高的一条，保证每个已读页至少 1 条片段；
                 页数最多 WIKI_MAX_PAGES（10）x 500 字 = 5000 字，这一遍必然装得进 12000 字预算。
         第二遍：其余片段按 score 降序全局贪心补满剩余额度，装不下就跳过它继续试更短的片段。
-        编号处理：保留各条原有的 n 不重新编号——KBAgent._compose 的引用校验按 n 建索引，
+        编号处理：保留各条原有的 n 不重新编号——kb_citation 的引用校验按 n 建索引，
         重新编号会让模型引用的 [n] 与证据清单错位（这是引用正确率的红线）。
         返回 (kept, dropped_count)：保留的证据（保持证据池原顺序）与被裁掉的条数。
         """
@@ -2917,7 +2933,7 @@ class KBWikiAgent:
     def _compose(self, query: str, evidence: list, budget: bool = False) -> dict:
         """回答模型（DeepSeek）基于证据池作答，引用编号经程序校验（防编造引用）。
 
-        复用 kb_agent.KBAgent._compose 的引用校验逻辑（静态方法，直接调用）：
+        引用校验由 kb_citation.compose_with_citations 执行（与 RAG 线同一套规则，各自调用）：
         模型引用的 [n] 必须真实存在于证据池，编造的引用直接丢弃；
         证据为空时不调用回答模型，直接给「知识库未找到足够依据」。
         参数 budget：是否启用证据预算（模块 5）。LLM Wiki 主流程传 True，
@@ -2969,7 +2985,7 @@ class KBWikiAgent:
                 "evidence_chars": evidence_chars,
                 "evidence_dropped": dropped,
             }
-        result = KBAgent._compose(query, action, evidence)
+        result = compose_with_citations(query, action, evidence)
         # 补记证据预算结果（供界面与容量评估展示：保留条数 / 实际字数 / 被裁条数）
         result["evidence_count"] = len(evidence)
         result["evidence_chars"] = evidence_chars

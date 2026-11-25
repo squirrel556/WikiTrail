@@ -1,0 +1,96 @@
+{
+  "all": {
+    "count": 37,
+    "recall@24": 0.8918918918918919,
+    "decision_hit": 0.0,
+    "citation_accuracy": 0.0,
+    "citation_self_consistent": 0.0,
+    "elapsed_ms_mean": 0,
+    "elapsed_ms_median": 0,
+    "decision_tokens": 0,
+    "answer_tokens": 0,
+    "disambig_all_listed": 0.0,
+    "disambig_listed_ratio": 0.0,
+    "disambig_distinct_cited": 0
+  },
+  "definition": {
+    "count": 10,
+    "recall@24": 0.7,
+    "decision_hit": 0.0,
+    "citation_accuracy": 0.0,
+    "citation_self_consistent": 0.0,
+    "elapsed_ms_mean": 0,
+    "elapsed_ms_median": 0.0,
+    "decision_tokens": 0,
+    "answer_tokens": 0
+  },
+  "compare": {
+    "count": 8,
+    "recall@24": 1.0,
+    "decision_hit": 0.0,
+    "citation_accuracy": 0.0,
+    "citation_self_consistent": 0.0,
+    "elapsed_ms_mean": 0,
+    "elapsed_ms_median": 0.0,
+    "decision_tokens": 0,
+    "answer_tokens": 0
+  },
+  "stat": {
+    "count": 6,
+    "recall@24": 0.8333333333333334,
+    "decision_hit": 0.0,
+    "citation_accuracy": 0.0,
+    "citation_self_consistent": 0.0,
+    "elapsed_ms_mean": 0,
+    "elapsed_ms_median": 0.0,
+    "decision_tokens": 0,
+    "answer_tokens": 0
+  },
+  "proper": {
+    "count": 7,
+    "recall@24": 1.0,
+    "decision_hit": 0.0,
+    "citation_accuracy": 0.0,
+    "citation_self_consistent": 0.0,
+    "elapsed_ms_mean": 0,
+    "elapsed_ms_median": 0,
+    "decision_tokens": 0,
+    "answer_tokens": 0
+  },
+  "multihop": {
+    "count": 4,
+    "recall@24": 1.0,
+    "decision_hit": 0.0,
+    "citation_accuracy": 0.0,
+    "citation_self_consistent": 0.0,
+    "elapsed_ms_mean": 0,
+    "elapsed_ms_median": 0.0,
+    "decision_tokens": 0,
+    "answer_tokens": 0
+  },
+  "disambig": {
+    "count": 2,
+    "recall@24": 1.0,
+    "decision_hit": 0.0,
+    "citation_accuracy": 0.0,
+    "citation_self_consistent": 0.0,
+    "elapsed_ms_mean": 0,
+    "elapsed_ms_median": 0.0,
+    "decision_tokens": 0,
+    "answer_tokens": 0,
+    "disambig_all_listed": 0.0,
+    "disambig_listed_ratio": 0.0,
+    "disambig_distinct_cited": 0
+  },
+  "must_pass": {
+    "count": 1,
+    "recall@24": 1.0,
+    "decision_hit": 0.0,
+    "citation_accuracy": 0.0,
+    "citation_self_consistent": 0.0,
+    "elapsed_ms_mean": 0,
+    "elapsed_ms_median": 0,
+    "decision_tokens": 0,
+    "answer_tokens": 0
+  }
+}

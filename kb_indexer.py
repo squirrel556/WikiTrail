@@ -10,8 +10,10 @@
 # 全程只读 Obsidian 原始笔记，所有生成物只落在 kb_search/data 目录。
 
 import json
+import math
 import os
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 import jieba
@@ -24,7 +26,8 @@ from kb_config import (
     VAULT_ROOT,
     is_evidence_page,
 )
-from kb_chunker import build_chunks
+import kb_tables
+from kb_chunker import CHUNK_LOGIC_VERSION, CHUNK_SECTION_SPLIT_LEVEL, build_chunks
 from kb_migrate import (
     MIGRATION_DDL,
     forget_file,
@@ -189,10 +192,170 @@ class KBIndexer:
         # 迁移进度记录在 meta 表的 library_migration 键，重复启动只做廉价检查。
         self.migration = migrate_library(self.conn)
         self.conn.commit()
+        # 先把库里原来记着的参数抓下来：下面 _remember_chunking_config 会用本次参数覆盖它，
+        # 而 build() 需要知道"改之前是什么"才能判断要不要整体重切。
+        self.previous_chunk_config = self._stored_chunk_config()
+        # 切片参数落库：meta 里记下这次实际用的参数，下次重建直接沿用，不用再看调用方脸色。
+        self._remember_chunking_config()
 
     def close(self):
         """关闭数据库连接。"""
         self.conn.close()
+
+    def _remember_chunking_config(self):
+        """记录本次切片参数；调用方没传参时沿用库里记着的那份。
+
+        为什么要有这一步：target_chars 原来只活在调用方的参数里，库里一个字都没留，
+        于是"这个库是按多少字切的"这个问题无法回答，体检推荐值也没法和实际参数对账。
+        键名与 tools/chunk_health.py 一致：chunk_target / chunk_merge_min /
+        chunk_split_level / chunk_source，另存完整 chunking_config 供旧代码读取。
+        """
+        stored = dict(self.conn.execute("SELECT key, value FROM meta").fetchall())
+        cfg = dict(self.chunking_config or {})
+        if not cfg:
+            try:
+                parsed = json.loads(stored.get("chunking_config") or "{}")
+            except ValueError:
+                parsed = {}
+            cfg = parsed if isinstance(parsed, dict) else {}
+        target = int(cfg.get("target_chars", 800) or 800)
+        cfg["target_chars"] = max(400, min(1600, target))
+        cfg.setdefault("strategy", "auto")
+        self.chunking_config = cfg
+
+        pairs = [
+            ("chunking_config", json.dumps(cfg, ensure_ascii=False)),
+            ("chunk_target", str(cfg["target_chars"])),
+        ]
+        if cfg.get("merge_min") is not None:
+            pairs.append(("chunk_merge_min", str(int(cfg["merge_min"]))))
+        if cfg.get("split_level") is not None:
+            pairs.append(("chunk_split_level", str(int(cfg["split_level"]))))
+        # chunk_source 是"谁定的参数"，已有记录就别覆盖（用户设过 user 不能被启动流程改回 auto）
+        if cfg.get("source"):
+            pairs.append(("chunk_source", str(cfg["source"])))
+        elif "chunk_source" not in stored:
+            pairs.append(("chunk_source", "auto"))
+        self.conn.executemany(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", pairs)
+        self.conn.commit()
+
+    def _chunk_signature(self):
+        """本次切块实际生效的参数三元组（用于判断"参数改了要不要整体重切"）。
+
+        必须和 kb_chunker.build_chunks 的取值口径一致（同样夹取 400~1600 / 0~600 / 1~3），
+        否则会出现"以为参数变了、其实切出来的块一样"或者反过来的假不一致。
+        """
+        cfg = dict(self.chunking_config or {})
+        try:
+            target = max(400, min(1600, int(cfg.get("target_chars", 800) or 800)))
+        except (TypeError, ValueError):
+            target = 800
+        try:
+            merge_min = max(0, min(600, int(cfg.get("merge_min", 0) or 0)))
+        except (TypeError, ValueError):
+            merge_min = 0
+        try:
+            split_level = int(cfg.get("split_level", CHUNK_SECTION_SPLIT_LEVEL) or CHUNK_SECTION_SPLIT_LEVEL)
+        except (TypeError, ValueError):
+            split_level = CHUNK_SECTION_SPLIT_LEVEL
+        return {
+            "target_chars": target,
+            "merge_min": merge_min,
+            "split_level": max(1, min(3, split_level)),
+            # 切块代码版本：改了切块逻辑就要整体重切，否则增量逻辑会把老片段原样留着。
+            "chunk_logic": CHUNK_LOGIC_VERSION,
+        }
+
+    def _stored_built_config(self):
+        """读出「上次重建时实际用的参数」；没有记录时返回 None（老库）。"""
+        row = self.conn.execute(
+            "SELECT value FROM meta WHERE key = 'chunk_built_config'").fetchone()
+        if not row or not row[0]:
+            return None
+        try:
+            stored = json.loads(row[0])
+        except ValueError:
+            return None
+        if not isinstance(stored, dict):
+            return None
+        return {key: stored.get(key)
+                for key in ("target_chars", "merge_min", "split_level", "chunk_logic")}
+
+    def _stored_chunk_config(self):
+        """读出库里记着的切片配置（meta.chunking_config）；没有时返回 None。"""
+        row = self.conn.execute(
+            "SELECT value FROM meta WHERE key = 'chunking_config'").fetchone()
+        if not row or not row[0]:
+            return None
+        try:
+            cfg = json.loads(row[0])
+        except ValueError:
+            return None
+        if not isinstance(cfg, dict):
+            return None
+        return {key: cfg.get(key) for key in ("target_chars", "merge_min", "split_level")}
+
+    def _load_section_map(self) -> dict:
+        """读出「每个文件合并前的原始分节长度」：rel_path -> [长度, ...]。
+
+        为什么要按文件存：增量重建只会重切有变化的文件，其余文件的节长必须沿用上次的结果，
+        否则一次「只改了一篇笔记」的重建会把体检的分节分布缩成那一篇的样本。
+        为什么不用 chunks 反推：merge_min 会把短节并进邻居、target 又改变分组，反推出来量的是
+        「块」；节长只由标题结构和 split_level 决定，用它当体检输入，调参不会改变推荐值。
+        """
+        row = self.conn.execute(
+            "SELECT value FROM meta WHERE key = 'chunk_section_lens'").fetchone()
+        if not row or not row[0]:
+            return {}
+        try:
+            stored = json.loads(row[0])
+        except ValueError:
+            return {}
+        if not isinstance(stored, dict):
+            return {}
+        return {path: lens for path, lens in stored.items() if isinstance(lens, list)}
+
+    def _stamp_sections(self):
+        """把按文件记着的原始节长汇总成分布，写进 meta（体检直接读）。"""
+        lens = [n for values in getattr(self, "_section_map", {}).values() for n in values]
+        if not lens:
+            return
+        lens_sorted = sorted(lens)
+
+        def _pct(p):
+            # 与 tools/chunk_health.percentile 同口径：nearest-rank（第 ceil(p*n) 个），不插值
+            idx = max(0, math.ceil(p * len(lens_sorted)) - 1)
+            return lens_sorted[min(idx, len(lens_sorted) - 1)]
+
+        payload = {
+            "n": len(lens_sorted),
+            "p10": _pct(0.10), "p25": _pct(0.25), "p50": _pct(0.50),
+            "p90": _pct(0.90), "max": lens_sorted[-1],
+            "files": len(getattr(self, "_section_map", {})),
+            "built_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        }
+        self.conn.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES ('chunk_section_stats', ?)",
+            (json.dumps(payload, ensure_ascii=False),))
+        self.conn.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES ('chunk_section_lens', ?)",
+            (json.dumps(getattr(self, "_section_map", {}), ensure_ascii=False),))
+        self.conn.commit()
+
+    def _stamp_build(self):
+        """记下「索引里现在装的是按什么参数切的」。
+
+        与 _remember_chunking_config 的分工：那个在 __init__ 就写，表示"配置意图"；
+        这个只在切完块之后写，表示"索引事实"。体检靠它回答"参数改了但还没重建"。
+        """
+        payload = dict(self._chunk_signature())
+        payload["blocks"] = self.conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+        payload["built_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        self.conn.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES ('chunk_built_config', ?)",
+            (json.dumps(payload, ensure_ascii=False),))
+        self.conn.commit()
 
     # ============== 扫描 ==============
 
@@ -258,6 +421,17 @@ class KBIndexer:
         """
         md_files, non_md_count, excluded_top = self.scan_files()
 
+        # 切块参数一变，所有文件都得重切：否则"面板把上限从 1000 改成 550、重建"会一个块都不动，
+        # 因为文件的 mtime/size/content_hash 全都没变，增量逻辑把它们整批跳过（实测就是 0 块变化）。
+        # 判定口径 = 上次重建记下的参数 vs 本次参数，任一不同就整体重切（不删库、复用 file_id）。
+        built_sig = self._stored_built_config()
+        want_sig = self._chunk_signature()
+        # 没有"上次重建参数"记录的老库，退回比较 meta.chunking_config（配置意图）：
+        # 只要这次要用的参数和它不同，就整体重切——否则第一次改参数会因为"没记录"而被跳过。
+        compare_sig = built_sig if built_sig is not None else self.previous_chunk_config
+        force_rechunk = compare_sig is not None and any(
+            compare_sig.get(key) != value for key, value in want_sig.items())
+
         # 现有记录映射：rel_path -> (id, mtime, size, content_hash)
         existing = {}
         for row in self.conn.execute(
@@ -278,6 +452,12 @@ class KBIndexer:
             "parse_errors": [],
             "docs": {},  # rel_path -> ParsedDoc（本次解析/沿用的结果，供报告与后续阶段使用）
         }
+
+        # 分节原始长度按文件记忆（新增/改动的文件重算，其余沿用）。老库没有这份记录时
+        # 强制整体重切一次把它补齐——否则体检只能拿到增量那一小撮文件的节长。
+        self._section_map = self._load_section_map()
+        if not self._section_map:
+            force_rechunk = True
 
         # seen：本次扫描到的相对路径集合；used_renames：已被某次改名认领的旧记录。
         # 名称由来：seen = 已看见的，used renames = 已用掉的改名候选。
@@ -303,14 +483,15 @@ class KBIndexer:
             st = abs_path.stat()
             old = existing.get(rel_path)
 
-            if old is not None and old[1] == st.st_mtime and old[2] == st.st_size:
+            if (not force_rechunk and old is not None
+                    and old[1] == st.st_mtime and old[2] == st.st_size):
                 # 快速路径：修改时间与大小都没变，内容必然没变，直接跳过
                 stats["unchanged"] += 1
                 continue
 
             doc = parse_markdown(abs_path, rel_path)
 
-            if old is not None and old[3] == doc.content_hash:
+            if not force_rechunk and old is not None and old[3] == doc.content_hash:
                 # 内容哈希一致：只有元数据（mtime/size）变了，不重新解析，只更新这两列
                 self.conn.execute(
                     "UPDATE files SET mtime = ?, size = ? WHERE id = ?",
@@ -389,6 +570,10 @@ class KBIndexer:
             changed_rels = (list(stats["added"]) + list(stats["updated"])
                             + [item["to"] for item in stats["renamed"]])
             stats["vector"] = self.vector_store.sync_files(changed_rels, list(stats["deleted"]))
+        # 记下本次重建实际用的切块参数（体检据此判断"参数改了但还没重建"）
+        self._stamp_build()
+        self._stamp_sections()
+        stats["rechunked"] = force_rechunk
         # 汇总类型/空页/证据统计（从库中聚合，保证与索引记录一致）
         stats["summary"] = self._summarize()
         stats["db_path"] = str(self.db_path)
@@ -510,7 +695,9 @@ class KBIndexer:
 
         # 片段（检索单元）写入：先清理该文件的旧片段与对应 FTS 行，再写入新片段
         self._delete_chunks(cur, file_id)
-        for chunk in build_chunks(doc, self.chunking_config):
+        # 顺手把这篇笔记合并前的原始节长交给体检（与 target / merge_min 无关）
+        chunk_stats = {}
+        for chunk in build_chunks(doc, self.chunking_config, chunk_stats):
             cur.execute(
                 """INSERT INTO chunks (file_id, seq, heading_path, start_line, end_line, text)
                    VALUES (?,?,?,?,?,?)""",
@@ -522,10 +709,12 @@ class KBIndexer:
                 "INSERT INTO chunks_fts (rowid, text_seg, title_seg) VALUES (?,?,?)",
                 (
                     chunk_id,
-                    segment_text(chunk.text),
+                    segment_text(kb_tables.strip_tags(chunk.text)),
                     segment_text(f"{doc.title} {chunk.heading_path}"),
                 ),
             )
+        if getattr(self, "_section_map", None) is not None:
+            self._section_map[doc.rel_path] = chunk_stats.get("section_lens", [])
         # 返回该文件在 files 表中的 id：调用方（build）用它增量刷新锚点词典与目录树
         return file_id
 
@@ -555,6 +744,10 @@ class KBIndexer:
                 (file_id,),
             )
         }
+        if getattr(self, "_section_map", None) is not None:
+            row = cur.execute("SELECT rel_path FROM files WHERE id = ?", (file_id,)).fetchone()
+            if row:
+                self._section_map.pop(row[0], None)
         self._delete_chunks(cur, file_id)
         cur.execute("DELETE FROM headings WHERE file_id = ?", (file_id,))
         cur.execute("DELETE FROM links WHERE file_id = ?", (file_id,))

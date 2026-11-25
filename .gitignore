@@ -1,0 +1,32 @@
+# ============== 敏感配置（绝不可提交）==============
+# 本地密钥文件；模板见 kb_settings.example.json
+kb_settings.json
+
+# ============== Python 运行时产物 ==============
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# ============== 模型权重（约 180MB，首次运行自动下载）==============
+models/
+
+# ============== 索引与向量库产物（可由原始笔记重建）==============
+data/*
+!data/eval_cases_enterprise.json
+!data/baseline/
+
+# ============== 备份与临时产物 ==============
+data_backup_*/
+*.log
+.DS_Store
+Thumbs.db
+
+# ============== Agent 工作目录 ==============
+.workbuddy/
+
+# ============== 测试临时目录（沙箱禁止删目录，跑完会留下空壳，忽略即可）==============
+.pytest_tmp*/
+.pytest_cache/
+.tmp_tests/
+.tmppytest/

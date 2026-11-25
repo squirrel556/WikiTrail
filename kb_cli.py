@@ -328,34 +328,23 @@ def _print_ask(result: dict):
     print("===== 问题解析 =====")
     print(f"问题：{q['raw']}")
     print(f"关键词：{' / '.join(q['keywords']) or '（无）'}")
-    if q["entity_hints"]:
-        hints = "、".join(f"{h['rel_path']}（{h['note_type']}）" for h in q["entity_hints"])
-        print(f"实体线索（仅辅助，不作证据）：{hints}")
+    print(f"精确词：{' / '.join(q['exact_terms']) or '（无）'}")
     print(f"问题类型：{path['question_type_label']}（{path['question_type']}）")
-    print(f"双链扩展跳数：{path['hops']}（默认 1 跳，多跳问题自动加深到 2 跳）")
+    print("检索方式：直接检索（不做双链扩展；沿双链导航是 LLM Wiki 线的职责）")
     print()
 
     # ----- 检索路径（各路召回摘要）-----
     print("===== 检索路径 =====")
     tr = result["text_result"]
-    print(f"1) 全文检索（KBSearch.search）：直接命中 {path['text_direct']} 条 / "
-          f"空节点 {path['text_nodes']} 个（线索）/ 双链扩展 {path['text_expansions']} 条")
+    print(f"1) 全文直接命中（全文分词/原文精确/标题/文件名/别名）：{path['text_direct']} 条")
     for hit in tr["direct_hits"][:5]:
-        via = f"（经节点 [[{hit['expand_via']}]] 关联）" if hit.get("expand_via") else ""
-        print(f"     - {hit['title']}（{hit['match_type']}）{via}")
-    for node in tr["node_hits"][:5]:
-        print(f"     - [节点] {node['rel_path']}（{node['note_type']}，空页不作证据，"
-              f"索引到 {len(node['expand_hits'])} 个知识页）")
-    for hit in tr["link_expansions"][:5]:
-        via = f"（经节点 [[{hit['expand_via']}]] 关联）" if hit.get("expand_via") else ""
-        print(f"     - {hit['title']}（双链扩展）{via}")
+        print(f"     - {hit['title']}（{hit['match_type']}）")
     print(f"2) 向量语义检索（KBVectorStore.search）：召回 {path['vector_hits']} 条，"
-          f"有效（相似度 >= 0.35）{path['vector_effective']} 条")
+          f"超过相似度下限的有效命中 {path['vector_effective']} 条")
     for hit in result["vec_hits"][:5]:
-        if hit["score"] >= 0.35:
-            print(f"     - {hit['title']}（相似度 {hit['score']:.3f}）")
-    print(f"3) 融合去重排序（文本得分 x 问题词覆盖率 + 语义相似度，权重按问题类型区分，"
-          f"来源衰减：直接 1.0 / 扩展 0.75）：{path['fused']} 条候选，取证据 {path['evidence_used']} 条作答")
+        print(f"     - {hit['title']}（相似度 {hit['score']:.3f}）")
+    print(f"3) 融合去重排序（文本得分 x 问题词覆盖率 x 文本权重 + 语义相似度 x 向量权重，"
+          f"权重按问题类型区分）：{path['fused']} 条候选，取证据 {path['evidence_used']} 条作答")
     print()
 
     # ----- 融合排序后的证据 -----

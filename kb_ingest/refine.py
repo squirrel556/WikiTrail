@@ -1,0 +1,741 @@
+# -*- coding: utf-8 -*-
+# ============== 模块名称：refine（LLM 精筛，把"候选词"变成"一页一页的实体"）==============
+# 模块名由来：refine = 精炼。上游给的是 1,600 多个候选词，这里判"值不值得建页"，
+# 并把**指向同一个对象的多种写法归成一组**——一组就是一页。
+#
+# 为什么必须交给 LLM（而不是规则）：
+#   T2/T3 只看得到统计信号（出现多少次、上下文长什么样），看不到语义。
+#   「工具」出现 90 次，是"AI 工具"这个真概念，还是"用工具做某事"的泛词？只有读上下文能判。
+#   规则判不了，本地小模型也判不了（GLiNER 实测抽出来的是半句话）。
+#
+# 为什么输出是「组」而不是「一条一个词」（T4 返工的直接原因）：
+#   第一版每词一条，结果 模型 / 大模型 / LLM / 大语言模型 各建一页，
+#   Prompt / 提示词 各建一页。同一个对象在图谱里成了三四个孤立节点，双链指哪一个都不确定。
+#   归并这件事该由看得懂语义的模型做，不该由字符串规则猜——
+#   用规则试过：`注意力/注意力机制`（简称）该合并、`模型/大模型`（本库同指）也该合并，
+#   但字符串层面分不出来，硬编码只会两头不讨好。
+#
+# 两阶段判断（因为模型一次只看得到 20 个词）：
+#   阶段一 分批精筛：判该不该建页、类型、定义、**批内**同义归组；
+#   阶段二 全局归并：把留下的词名一次送进去，专门判"谁和谁是一组"。
+#   只做阶段一会漏掉跨批同义（大模型在第 1 批、大语言模型在第 6 批，永远碰不到面）。
+#   阶段二很便宜：只送词名不送上下文，几千 token。
+#
+# 省钱的三条设计（阶段一是成本大头）：
+#   1. 一次判 20 个词——共享同一份系统提示词，摊薄固定开销；
+#   2. 每词只送前 2 条上下文——判断词义用不了那么多，T3 留的 20 条是归档用的；
+#   3. temperature=0——这一步要判断稳定，不是发挥。
+#
+# 失败不当灾难处理：
+#   LLM 会偶发空 content、少字段、把 "concept" 写成 "概念"。
+#   做法：带错误信息重试 3 次，仍失败记 data/refine_failed.jsonl 并跳过这一批；
+#   全局归并失败则降级为字面归并（大小写 + 英文复数），不阻断建库。
+
+"""LLM 精筛：判定候选词是否建页，并归成同义组。
+
+用法：
+    from kb_ingest.aggregate import collect
+    from kb_ingest.refine import refine_terms, merge_groups
+
+    terms = collect(notes)
+    groups, stats = refine_terms(terms)      # 分批精筛，需要配置好 llm key
+    groups, merges, _ = merge_groups(groups) # 全局归并（跨批同义）
+    groups["大模型"].aliases                 # ["大语言模型", "LLM"]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from kb_ingest.aggregate import collect
+from kb_ingest.schema import RefinedGroup, TermCandidate
+
+# ============== 参数 ==============
+
+# 一批送几个词。20 是"摊薄固定开销"与"输出别超长"的折中：
+#   太小（1-5）→ 系统提示词被重复发送几十次，白花钱；
+#   太大（50+）→ 模型容易漏项、输出被 max_tokens 截断。
+DEFAULT_BATCH_SIZE = 20
+
+# 每词送几条上下文。2 条足够看出词义（是不是同义、有没有歧义），再多是浪费。
+DEFAULT_CONTEXT_SEND = 2
+
+# 重试次数：空 content / JSON 坏 / 字段不合规 / 漏词，都带错误信息重试。
+MAX_RETRIES = 3
+
+# 单批输出上限。
+# 3000 不够：一批 20 个词如果大部分都要建页，每条带定义+别名+链接，
+# 输出会超过 3000 被截断，JSON 缺逗号直接解析失败（实测撞到过）。
+# 6000 覆盖最坏情况，且不会因为"上限太高"多花 token——模型该输出多少还是多少。
+MAX_OUTPUT_TOKENS = 6000
+
+# 全局归并的输出上限。给到 8000 是因为实测发现：即使只输出编号，
+# 模型生成到一半就用掉 4000 token（内容只有两百来字），随后被截断、content 返回空串。
+# 提高上限再失败，就说明必须退回分批归并（见 merge_groups 的日志）。
+MERGE_MAX_TOKENS = 8000
+
+# 失败记录落盘位置（一行一批，便于人工翻看）
+FAILED_LOG = Path("data/refine_failed.jsonl")
+
+# ============== 提示词（阶段一：精筛）==============
+# 写死在代码里而不是外部文件：提示词和 RefinedGroup 的字段是一体的，
+# 改字段不同步改提示词就会出问题，放在一起才不会漏。
+#
+# 设计要点：
+#   1. 正例反例都给——模型对例子的敏感度远高于对规则描述；
+#   2. 强调"按上下文判断"——上下文来自用户自己的笔记，比模型的先验知识更可信；
+#   3. 输出示例直接给两条完整 JSON——json_object 模式只保证语法合法，
+#      保证不了字段名对不对，示例就是字段名的唯一来源；
+#   4. 归组规则明确到"本库语境"，因为「模型/大模型」该不该合，取决于这个库怎么用词。
+SYSTEM_PROMPT = """你是知识库编辑。用户会给你一批从笔记里抽出的候选词（含出现次数和上下文），
+你要判断哪些词值得单独建一个 Wiki 页面，并把指向同一对象的写法归成一组。
+
+【要建页的】
+- 具体的技术概念、方法、理论：注意力机制、微服务、灰度发布
+- 具体的产品、模型、公司、系统：Kubernetes、DeepSeek、阿里云
+- 读者看到会想"这是什么"的名词
+
+【不要建页的】
+- 泛词：系统、工具、数据、信息、问题、内容、方法、情况、部分
+- 页面骨架词：正文、图片、标签、标题、作者、笔记
+- 动作与修饰：进行、相关、采用、主要、通过
+- 切碎的片段、无意义字符串、纯编号
+
+【怎么判断】
+看给你的上下文。那是这个词在这个知识库里的真实用法，按它判断，不要按常识猜。
+
+【怎么归组】
+把**在本库语境里指同一件事**的写法放进同一组，例如：
+- 中英文/缩写：Prompt 与 提示词、RL 与 强化学习、向量 与 embedding
+- 简称与全称：注意力 与 注意力机制
+- 大小写变体：Skill 与 skills
+- 本库里已经同义的近义词：模型 与 大模型 与 大语言模型（如果上下文显示它们都在说 LLM）
+判断依据是上下文，不是词形。同一组里只能有一个对象，不要把"相关但不同"的放一起。
+
+【输出】
+只输出一个 JSON 对象，不要任何解释：
+{"groups":[
+ {"canonical":"大模型","aliases":["大语言模型","LLM"],"type":"concept","definition":"参数规模巨大、经海量语料训练的语言模型。","links":["RAG"],"confidence":0.9},
+ {"canonical":"RAG","aliases":[],"type":"concept","definition":"先检索资料再生成回答的技术。","links":[],"confidence":0.85}
+]}
+
+字段规则：
+- canonical：这一组的主写法，会成为页面标题（从输入词里选，不要自己造词）
+- aliases：同一组的其他写法（输入里出现过的词，或公认的同义写法）
+- type：只能是 "concept"（概念/方法）或 "entity"（产品/公司/系统）
+- definition：一句话说清是什么，不超过 60 字
+- links：从**本次输入的词**里挑真正相关的，没有就给空数组
+- confidence：0~1
+
+输入里的每个词都必须出现在某一组中（作为 canonical 或 aliases），一个都不能漏。
+不想建页的词直接不放进任何组。"""
+
+# ============== 提示词（阶段二：全局归并）==============
+# 只送词名，不送上下文——这一步只判"谁和谁是一组"，不需要重读上下文。
+#
+# 为什么让模型**输出序号**而不是输出词（实测打回来的）：
+#   第一版要求输出词，50 个词就花掉 2,826 输出 token（中文每字 1-2 token，加引号逗号）。
+#   301 个词要 1.7 万 token，超过输出上限，模型被打断后返回空串，
+#   finish_reason=length、content=""。改成输出序号后，同样的判断只要一千多 token。
+MERGE_PROMPT = """下面是一个知识库已经判定要建页的词，带编号。
+请把**指同一件事**的词归成一组，输出它们的**编号**。
+
+规则：
+- 中英文、缩写、简称、全称、大小写变体，都算同一组（Prompt/提示词、RL/强化学习）
+- 按这个知识库的语境判断：如果库里所有"模型"都在说大模型，那它们就是一组
+- 同一组里只能有一个对象；相关但不同的（如 编码器 与 解码器）不要合
+- 每个编号必须出现在且只出现在一组里，不能漏、不能重复
+
+输出只给 JSON，不要解释：
+{"groups":[[1,2,3],[4],[5,6]]}"""
+
+
+@dataclass
+class RefineStats:
+    """一次精筛的运行账。给 CLI 汇报和成本核算用。"""
+
+    batches: int = 0
+    ok_batches: int = 0
+    failed_batches: int = 0
+    kept: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    elapsed_s: float = 0.0
+    failures: list = field(default_factory=list)
+
+
+def _format_batch(batch: list[tuple[str, TermCandidate]], max_contexts: int) -> str:
+    """把一批词拼成 user 消息正文。
+
+    格式刻意用「序号. 词 | 次数」+ 缩进的上下文，而不是 JSON：
+    JSON 里中文上下文会被大量引号和转义包围，同样的信息要多花两三成 token。
+    """
+    lines = [f"候选词（共 {len(batch)} 个）："]
+    for idx, (term, cand) in enumerate(batch, 1):
+        lines.append(f"{idx}. {term} | 出现 {cand.frequency} 次")
+        for ctx in cand.contexts[:max_contexts]:
+            lines.append(f"   上下文：{ctx}")
+    return "\n".join(lines)
+
+
+def _validate_groups(content: str, expected: list[str]) -> list[RefinedGroup]:
+    """把模型输出校验成 RefinedGroup 列表，并把问题说成人话。
+
+    参数 content：模型返回的 JSON 字符串；
+    参数 expected：本批送进去的词，用于检查漏项与重复；
+    返回：校验通过的组。
+    抛 ValueError：内容为空 / 不是 JSON / 缺 groups / 字段不合规 / 漏词 / 重复词。
+    错误信息会被原样拼进重试提示词，所以必须写成模型看得懂的话。
+    """
+    if not content.strip():
+        raise ValueError("返回内容为空")
+    try:
+        payload = json.loads(content)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"返回的不是合法 JSON：{exc}") from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("groups"), list):
+        raise ValueError('缺少顶层字段 groups（应为 {"groups": [...]}）')
+
+    groups: list[RefinedGroup] = []
+    for raw in payload["groups"]:
+        try:
+            groups.append(RefinedGroup.model_validate(raw))
+        except ValidationError as exc:
+            # 只报第一条错误：一个字段错往往连带报一堆，全贴进去反而干扰模型
+            first = exc.errors()[0]
+            got = raw.get("canonical") if isinstance(raw, dict) else raw
+            raise ValueError(f"组 {got!r} 的字段不合规：{first['msg']}（字段 {first['loc']}）") from exc
+
+    covered = [w for g in groups for w in [g.canonical, *g.aliases]]
+    missing = set(expected) - set(covered)
+    if missing:
+        raise ValueError(f"漏了这些词：{'、'.join(sorted(missing))}")
+    duplicated = {w for w in covered if covered.count(w) > 1}
+    if duplicated:
+        raise ValueError(f"这些词被放进了多个组或重复出现：{'、'.join(sorted(duplicated))}")
+    return groups
+
+
+def refine_batch(
+    batch: list[tuple[str, TermCandidate]],
+    cfg: dict,
+    *,
+    max_contexts: int = DEFAULT_CONTEXT_SEND,
+    max_retries: int = MAX_RETRIES,
+) -> tuple[list[RefinedGroup], int, int]:
+    """精筛一批词，返回 (组列表, 输入 token, 输出 token)。
+
+    重试策略：把上一次的错误原样拼进消息再问一次。
+    为什么要贴错误而不是简单重发：模型看到"漏了这些词"会补齐，
+    看到"type 必须是 concept 或 entity"会改字段——盲目重发通常复现同一个错误。
+    """
+    from kb_agent import LAST_LLM_USAGE, chat_completion
+
+    user_text = _format_batch(batch, max_contexts)
+    expected = [term for term, _ in batch]
+    last_error = ""
+    in_tok = out_tok = 0
+
+    for attempt in range(1, max_retries + 1):
+        messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user_text}]
+        if last_error:
+            messages.append({
+                "role": "user",
+                "content": f"你上一次的输出有问题：{last_error}\n请修正后重新输出完整 JSON。",
+            })
+        try:
+            payload = chat_completion(messages, cfg, temperature=0.0, max_tokens=MAX_OUTPUT_TOKENS)
+            in_tok += LAST_LLM_USAGE.get("input_tokens", 0)
+            out_tok += LAST_LLM_USAGE.get("output_tokens", 0)
+            groups = _validate_groups(json.dumps(payload, ensure_ascii=False), expected)
+            return groups, in_tok, out_tok
+        except Exception as exc:                     # noqa: BLE001
+            # 网络错误、空 content、字段不合规都在这里：都当成"这一轮没成功"
+            last_error = f"{type(exc).__name__}: {exc}"
+            if attempt < max_retries:
+                time.sleep(min(2 ** attempt, 8))     # 退避重试，避免网络抖动时连撞
+
+    raise RuntimeError(f"重试 {max_retries} 次仍失败：{last_error}")
+
+
+def refine_terms(
+    terms: dict[str, TermCandidate],
+    *,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+    max_contexts: int = DEFAULT_CONTEXT_SEND,
+    cfg: dict | None = None,
+    failed_log: Path | None = FAILED_LOG,
+    progress: bool = True,
+) -> tuple[dict[str, RefinedGroup], RefineStats]:
+    """逐批精筛，返回 ({canonical: 组}, 运行账)。
+
+    参数 terms：aggregate.collect 的产出；
+    参数 batch_size：每批几个词；
+    参数 max_contexts：每词送几条上下文；
+    参数 cfg：LLM 配置，不传就用 kb_agent.load_llm_config()；
+    参数 failed_log：失败批次落盘位置，None 表示不落盘；
+    参数 progress：是否打印进度（测试里关掉）。
+    """
+    if not terms:
+        return {}, RefineStats()
+
+    if cfg is None:
+        from kb_agent import load_llm_config
+
+        cfg = load_llm_config()
+
+    items = list(terms.items())
+    batches = [items[i:i + batch_size] for i in range(0, len(items), batch_size)]
+
+    kept: dict[str, RefinedGroup] = {}
+    stats = RefineStats()
+    t0 = time.time()
+
+    for idx, batch in enumerate(batches, 1):
+        stats.batches += 1
+        try:
+            groups, in_tok, out_tok = refine_batch(batch, cfg, max_contexts=max_contexts)
+            stats.ok_batches += 1
+            stats.input_tokens += in_tok
+            stats.output_tokens += out_tok
+            for g in groups:
+                kept[g.canonical] = g
+            stats.kept = len(kept)
+        except Exception as exc:                     # noqa: BLE001
+            # 一批失败不影响后面的批次：几批判不了不该让整轮白跑
+            stats.failed_batches += 1
+            record = {"batch": idx, "terms": [t for t, _ in batch], "error": str(exc)}
+            stats.failures.append(record)
+            if failed_log:
+                failed_log.parent.mkdir(parents=True, exist_ok=True)
+                with failed_log.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+        if progress:
+            print(f"  批次 {idx}/{len(batches)}  组 {stats.kept}  "
+                  f"失败 {stats.failed_batches}  token {stats.input_tokens + stats.output_tokens:,}")
+
+    stats.elapsed_s = time.time() - t0
+    return kept, stats
+
+
+def _norm(term: str) -> str:
+    """字面归一：转小写 + 去英文复数尾 s（长度 ≥4 且非 ss 结尾）。
+
+    只做这两件事，因为它们是**确定**的：Skill 和 skills 一定是同一个词。
+    语义级的归并（提示词 / 大模型）交给模型，见 MERGE_PROMPT。
+    """
+    key = term.strip().lower()
+    if len(key) >= 4 and key.endswith("s") and not key.endswith("ss"):
+        key = key[:-1]
+    return key
+
+
+def _literal_union(groups: dict[str, RefinedGroup]) -> tuple[dict[str, RefinedGroup], list[dict]]:
+    """按字面归一兜底合并（不调模型），返回 (合并后, 记录)。
+
+    为什么模型归并之后还要这一步：
+      模型可能把 "Skill" 和 "skills" 判成两组（它不一定注意到大小写），
+      而这两个在字面上就是同一个词，没有任何理由分开。这一步是确定性补丁。
+    """
+    parent = {t: t for t in groups}
+
+    def find(x: str) -> str:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]       # 路径压缩：链长了也不会退化
+            x = parent[x]
+        return x
+
+    buckets: dict[str, str] = {}
+    for term in groups:
+        key = _norm(term)
+        if key in buckets:
+            ra, rb = find(buckets[key]), find(term)
+            if ra != rb:
+                parent[rb] = ra
+        else:
+            buckets[key] = term
+
+    by_root: dict[str, list[str]] = {}
+    for term in groups:
+        by_root.setdefault(find(term), []).append(term)
+
+    out: dict[str, RefinedGroup] = {}
+    records: list[dict] = []
+    for members in by_root.values():
+        main = _pick_main(members, groups)
+        if len(members) == 1:
+            out[main] = groups[main]
+            continue
+        others = [m for m in members if m != main]
+        base = groups[main]
+        aliases = list(base.aliases)
+        for other in others:
+            for word in [other, *groups[other].aliases]:
+                if word != main and word not in aliases:
+                    aliases.append(word)
+        out[main] = base.model_copy(update={"aliases": aliases})
+        records.append({"main": main, "merged": others})
+    return out, records
+
+
+def _fix_links(links: list[str], term: str, existing: dict[str, RefinedGroup]) -> list[str]:
+    """只保留指向真实页面的链接，去掉自链与库外词。
+
+    模型经常顺手写库外词（如「序列」），这类链接到 T5 会变成点不开的 [[空气]]。
+    """
+    out: list[str] = []
+    for link in links:
+        if link != term and link in existing and link not in out:
+            out.append(link)
+    return out
+
+
+def _pick_main(members: list[str], groups: dict[str, RefinedGroup]) -> str:
+    """从一组同义词里挑页面标题。
+
+    打分 = 模型置信度 + 写法偏好：
+      - 中文写法 +0.10：这个库的笔记是中文写的，标题用中文更容易被双链命中
+      - 首字母大写 +0.05：Agent 比 agent 像标题（但别盖过中文偏好）
+    实测教训：只按 confidence 挑，`llm` 因为模型自信度 0.95 压过了「大模型」0.90，
+    页面标题就成了全小写的 llm——技术上没错，但放进 Obsidian 图谱很难看。
+    """
+    def score(term: str) -> float:
+        s = groups[term].confidence
+        if any("\u4e00" <= ch <= "\u9fff" for ch in term):
+            s += 0.10
+        elif term[:1].isupper():
+            s += 0.05
+        return s
+
+    return max(members, key=score)
+
+
+def merge_by_alias(
+    groups: dict[str, RefinedGroup],
+) -> tuple[dict[str, RefinedGroup], list[dict]]:
+    """按「别名互指 + 字面归一」把组连起来，返回 (合并后, 记录)。
+
+    这是**默认**的归并方式，不是再调一次模型。原因是被实测打回来的：
+
+      让模型一次输出 301 个词的分组，输出必然被截断、content 返回空串
+      （`finish_reason=length`）。50 个词时内容只有 229 个字符，
+      却消耗了近 5,000 个输出 token——模型在生成前先做内部推理，规模一大就打满上限。
+      分批调用每次都要重复付这份推理开销，而且**跨批的同义仍然合不了**，
+      分批反而把「大模型在第 1 批、大语言模型在第 6 批」这个原始问题又带回来了。
+
+      而模型在**阶段一**已经把它认为同义的写法写进了 aliases
+      （`模型` 的 aliases 里就有 `大模型`、`LLM`、`大语言模型`）。
+      这份判断已经在手上，再问一遍是重复劳动。这里只负责把它当图去连：
+      **判断权在模型，执行权在代码**。
+
+    代价与前提：模型如果给了错的别名，这里会跟着错。所以阶段一的提示词
+    明确要求 aliases 只放"在本库语境里指同一件事"的写法，这条是硬要求。
+
+    两种边（都连）：
+      1. 字面归一：Skill / skills / SKILLS 一定是同一个词，这是确定性事实；
+      2. 别名命中：A 的 aliases 里出现 B，且 B 也是要建页的词。
+    主词选组内 confidence 最高的（模型对它"能当标题"最有把握的那个）。
+    """
+    if not groups:
+        return {}, []
+
+    parent = {t: t for t in groups}
+
+    def find(x: str) -> str:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]       # 路径压缩：链长了也不会退化
+            x = parent[x]
+        return x
+
+    def union(a: str, b: str) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    by_norm: dict[str, str] = {}
+    for term in groups:
+        key = _norm(term)
+        if key in by_norm:
+            union(by_norm[key], term)
+        else:
+            by_norm[key] = term
+
+    # 别名命中：只连"也是要建页的词"的那些（别名指向库外词时，它只作为别名存在，不单独成页）
+    for term, g in groups.items():
+        for alias in g.aliases:
+            hit = by_norm.get(_norm(alias))
+            if hit:
+                union(term, hit)
+
+    by_root: dict[str, list[str]] = {}
+    for term in groups:
+        by_root.setdefault(find(term), []).append(term)
+
+    merged: dict[str, RefinedGroup] = {}
+    records: list[dict] = []
+    for members in by_root.values():
+        main = _pick_main(members, groups)
+        others = [m for m in members if m != main]
+        base = groups[main]
+        aliases = list(base.aliases)
+        links: list[str] = []
+        # 汇总组内所有成员的出链：被合并掉的词原本指向的页面也不能丢
+        for member in members:
+            for link in groups[member].links:
+                if link not in links:
+                    links.append(link)
+        for other in others:
+            for word in [other, *groups[other].aliases]:
+                if word != main and word not in aliases:
+                    aliases.append(word)
+        merged[main] = base.model_copy(update={"aliases": aliases, "links": links})
+        if others:
+            records.append({"main": main, "merged": others})
+
+    # 链接重定向：指向被合并词的链接改指主词，否则页面上是死链
+    redirect = {old: rec["main"] for rec in records for old in rec["merged"]}
+    for term, g in list(merged.items()):
+        redirected = [redirect.get(link, link) for link in g.links]
+        merged[term] = g.model_copy(update={"links": _fix_links(redirected, term, merged)})
+    return merged, records
+
+
+def merge_groups(
+    groups: dict[str, RefinedGroup],
+    *,
+    cfg: dict | None = None,
+    max_retries: int = MAX_RETRIES,
+    progress: bool = True,
+) -> tuple[dict[str, RefinedGroup], list[dict], dict]:
+    """用大模型做全局归并，返回 (合并后, 记录, 用量统计)。
+
+    **非默认路径**（默认走 merge_by_alias）。保留它是因为换一个输出能力更强的模型后，
+    这条路会更准；当前模型（deepseek-flash）跑不动：
+      实测 301 个词一次归并，输出被截断、content 返回空串。
+
+    参数 groups：refine_terms 的产出（键是 canonical）；
+    参数 cfg：LLM 配置，不传就自己读；
+    返回：({canonical: 组}, 合并记录, {"input_tokens","output_tokens","fallback"})。
+
+    失败降级：模型归并失败（网络/JSON 坏/漏词/输出被打断）就退回字面归并，
+    结果会少合并一些同义词，但绝不让建库停在这里。
+    """
+    if len(groups) < 2:
+        return groups, [], {"input_tokens": 0, "output_tokens": 0, "fallback": False}
+
+    if cfg is None:
+        from kb_agent import load_llm_config
+
+        cfg = load_llm_config()
+
+    from kb_agent import LAST_LLM_USAGE, chat_completion
+
+    names = list(groups)
+    listing = "\n".join(
+        f"{i}. {n}" + (f"（别名：{'、'.join(groups[n].aliases)}）" if groups[n].aliases else "")
+        for i, n in enumerate(names, 1)
+    )
+    last_error = ""
+    usage = {"input_tokens": 0, "output_tokens": 0, "fallback": False}
+
+    for attempt in range(1, max_retries + 1):
+        messages = [
+            {"role": "system", "content": MERGE_PROMPT},
+            {"role": "user", "content": f"共 {len(names)} 个词：\n{listing}"},
+        ]
+        if last_error:
+            messages.append({"role": "user",
+                             "content": f"上一次输出有问题：{last_error}\n请修正后重新输出。"})
+        try:
+            payload = chat_completion(messages, cfg, temperature=0.0, max_tokens=MERGE_MAX_TOKENS)
+            usage["input_tokens"] += LAST_LLM_USAGE.get("input_tokens", 0)
+            usage["output_tokens"] += LAST_LLM_USAGE.get("output_tokens", 0)
+
+            raw = payload.get("groups")
+            if not isinstance(raw, list):
+                raise ValueError('缺少 groups 字段（应为 {"groups":[[1,2],[3]]}）')
+
+            buckets: list[list[str]] = []
+            seen: set[int] = set()
+            for item in raw:
+                if not isinstance(item, list) or not item:
+                    raise ValueError(f"每个分组必须是非空列表，收到 {item!r}")
+                idxs: list[int] = []
+                for x in item:
+                    try:
+                        idx = int(x)
+                    except (TypeError, ValueError):
+                        raise ValueError(f"分组里必须是编号（数字），收到 {x!r}") from None
+                    if not 1 <= idx <= len(names):
+                        raise ValueError(f"编号 {idx} 超出范围（1~{len(names)}）")
+                    idxs.append(idx)
+                buckets.append([names[i - 1] for i in idxs])
+                seen.update(idxs)
+            missing = set(range(1, len(names) + 1)) - seen
+            if missing:
+                raise ValueError(f"漏了这些编号：{'、'.join(str(i) for i in sorted(missing)[:8])}")
+
+            merged: dict[str, RefinedGroup] = {}
+            records: list[dict] = []
+            for bucket in buckets:
+                main = _pick_main(bucket, groups)
+                others = [w for w in bucket if w != main]
+                base = groups[main]
+                aliases = list(base.aliases)
+                for other in others:
+                    for word in [other, *groups[other].aliases]:
+                        if word != main and word not in aliases:
+                            aliases.append(word)
+                merged[main] = base.model_copy(update={"aliases": aliases})
+                if others:
+                    records.append({"main": main, "merged": others})
+
+            # 模型归并完再用字面归一补一刀（Skill/skills 这种它可能漏）
+            merged, literal_records = _literal_union(merged)
+            records.extend(literal_records)
+            for term, g in list(merged.items()):
+                merged[term] = g.model_copy(update={"links": _fix_links(g.links, term, merged)})
+            return merged, records, usage
+        except Exception as exc:                     # noqa: BLE001
+            last_error = f"{type(exc).__name__}: {exc}"
+            if attempt < max_retries:
+                time.sleep(min(2 ** attempt, 8))
+
+    # 三次都失败：退回纯字面归并，标记 fallback 让调用方知道结果不完整
+    if progress:
+        print(f"  ⚠ 全局归并失败（{last_error}），降级为字面归并")
+    merged, records = _literal_union(groups)
+    for term, g in list(merged.items()):
+        merged[term] = g.model_copy(update={"links": _fix_links(g.links, term, merged)})
+    usage["fallback"] = True
+    return merged, records, usage
+
+
+def _coerce_group(raw: dict) -> RefinedGroup:
+    """兼容旧格式：T4 第一版存的是每词一条（字段名 term），这里是 term → canonical 的转换。
+
+    为什么要兼容：重跑一遍精筛要 50 万 token，而归并规则还会改；
+    能直接吃旧结果离线重算，就不必为了改归并规则再花一次钱。
+    """
+    if "canonical" in raw:
+        return RefinedGroup.model_validate(raw)
+    return RefinedGroup(
+        canonical=raw["term"],
+        aliases=raw.get("aliases") or [],
+        type=raw.get("type") or "concept",
+        definition=raw.get("definition") or "（无定义）",
+        links=raw.get("links") or [],
+        confidence=raw.get("confidence") or 0.5,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="LLM 精筛：判词是否建页，并归成同义组")
+    parser.add_argument("--dir", help="笔记目录（精筛时必填）")
+    parser.add_argument("--from-json", help="跳过精筛，从已有结果里读 raw_items 只做归并")
+    parser.add_argument("--limit", type=int, default=0, help="只跑前 N 个词（0 = 全部）")
+    parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE)
+    parser.add_argument("--contexts", type=int, default=DEFAULT_CONTEXT_SEND)
+    parser.add_argument("--out", default="data/refined.json")
+    parser.add_argument("--llm-merge", action="store_true",
+                        help="用大模型做全局归并（默认不用：模型输出会被截断，见 merge_by_alias 注释）")
+    parser.add_argument("--dry-run", action="store_true", help="只打印第一批提示词，不调用模型")
+    args = parser.parse_args(argv)
+
+    raw_terms = None
+    if args.from_json:
+        source = json.loads(Path(args.from_json).read_text(encoding="utf-8"))
+        # raw_groups 是归并前的组（新格式）；raw_items 是更早的每词一条（旧格式，靠 _coerce_group 转换）
+        raw_items = source.get("raw_groups") or source.get("raw_items") or source.get("groups") or []
+        groups = {g.canonical: g for g in (_coerce_group(i) for i in raw_items)}
+        stats = RefineStats(kept=len(groups))
+        print(f"从 {args.from_json} 读入 {len(groups)} 组（跳过精筛）")
+    else:
+        if not args.dir:
+            print("需要 --dir 或 --from-json")
+            return 2
+        root = Path(args.dir)
+        if not root.is_dir():
+            print(f"目录不存在：{root}")
+            return 2
+        notes = [
+            (str(p.relative_to(root)), p.read_text(encoding="utf-8", errors="ignore"))
+            for p in sorted(root.rglob("*.md"))
+            if not any(part in ("_wiki", ".obsidian") for part in p.relative_to(root).parts[:-1])
+        ]
+        raw_terms = collect(notes)
+        if args.limit:
+            raw_terms = dict(list(raw_terms.items())[: args.limit])
+
+        if args.dry_run:
+            batch = list(raw_terms.items())[: args.batch_size]
+            print("\n=== system ===")
+            print(SYSTEM_PROMPT)
+            print("\n=== user ===")
+            print(_format_batch(batch, args.contexts))
+            return 0
+
+        print(f"待判词数：{len(raw_terms)}")
+        groups, stats = refine_terms(raw_terms, batch_size=args.batch_size,
+                                     max_contexts=args.contexts, progress=True)
+        print(f"分批精筛：{stats.ok_batches}/{stats.batches} 批成功，得到 {len(groups)} 组")
+
+    # 归并前的快照：归并规则以后还会改（这次就改了两次），
+    # 存下来就能用 --from-json 离线重算，不必再花一遍 token 重问模型
+    raw_groups = [g.model_dump() for g in groups.values()]
+
+    before = len(groups)
+    if args.llm_merge:
+        groups, merges, usage = merge_groups(groups)
+    else:
+        # 默认路径：模型在阶段一已经把同义写法写进 aliases，这里只按图连通去合并。
+        # 零成本、确定、可复现——交给别人 clone 下来跑，结果完全一样。
+        groups, merges = merge_by_alias(groups)
+        usage = {"input_tokens": 0, "output_tokens": 0, "fallback": False}
+    print(f"归并：{before} 组 → {len(groups)} 组"
+          + ("（降级：模型归并失败）" if usage["fallback"] else ""))
+    if merges:
+        for rec in merges[:10]:
+            print(f"  {rec['main']} ← {'、'.join(rec['merged'])}")
+        if len(merges) > 10:
+            print(f"  …共 {len(merges)} 组被合并")
+
+    total_in = stats.input_tokens + usage["input_tokens"]
+    total_out = stats.output_tokens + usage["output_tokens"]
+    print(f"token：输入 {total_in:,} / 输出 {total_out:,}")
+
+    payload = {
+        "count": len(groups),
+        "stats": {
+            "total_terms": len(raw_terms) if raw_terms else None,
+            "groups": len(groups),
+            "input_tokens": total_in,
+            "output_tokens": total_out,
+            "elapsed_s": round(stats.elapsed_s, 1),
+            "fallback": usage["fallback"],
+        },
+        "merges": merges,
+        "groups": [g.model_dump() for g in groups.values()],
+        # 归并前的原样结果：改归并规则时用 --from-json 重算，不用重新调模型
+        "raw_groups": raw_groups,
+    }
+    if raw_terms:
+        covered = {w for g in groups.values() for w in [g.canonical, *g.aliases]}
+        payload["dropped"] = [t for t in raw_terms if t not in covered]
+
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    Path(args.out).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"已写入 {args.out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

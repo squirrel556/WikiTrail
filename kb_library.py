@@ -52,6 +52,33 @@ def list_imported_bases():
         return _read_registry()
 
 
+def _record_index_paths(record, kb_id):
+    """解析知识库的索引与向量路径。
+
+    默认位置是本机受管目录 MANAGED_ROOT/kb_id；如果注册表登记了位于本项目数据目录
+    （DATA_DIR，例如 data/eval_work）内的共享索引，则优先复用该共享副本，避免同一份
+    语料被重复向量化。其它任意位置的路径一律不采信，仍回退到默认位置。
+    """
+    default_db = MANAGED_ROOT / kb_id / "index" / "kb_index.db"
+    default_qdrant = MANAGED_ROOT / kb_id / "qdrant"
+    if not re.fullmatch(r"[a-f0-9]{12}", kb_id or ""):
+        return None, None
+    raw_db = str(record.get("index_path") or "").strip()
+    raw_qdrant = str(record.get("qdrant_path") or "").strip()
+    if not raw_db or not raw_qdrant:
+        return default_db, default_qdrant
+    try:
+        db_path = Path(raw_db).expanduser().resolve()
+        qdrant_path = Path(raw_qdrant).expanduser().resolve()
+    except (OSError, RuntimeError):
+        return default_db, default_qdrant
+    shared_root = DATA_DIR.resolve()
+    for candidate in (db_path, qdrant_path):
+        if shared_root not in candidate.parents:
+            return default_db, default_qdrant
+    return db_path, qdrant_path
+
+
 def get_searchable_bases():
     """列出检索页可选的知识库，并说明索引是否可用。"""
     primary_ready = DB_PATH.is_file()
@@ -66,8 +93,7 @@ def get_searchable_bases():
         kb_id = str(record.get("id") or "")
         source_raw = (record.get("source_path") or "").strip()
         source = Path(source_raw).expanduser() if source_raw else None
-        base_dir = MANAGED_ROOT / kb_id if re.fullmatch(r"[a-f0-9]{12}", kb_id) else None
-        index_path = base_dir / "index" / "kb_index.db" if base_dir else None
+        index_path, _qdrant_path = _record_index_paths(record, kb_id)
         status = record.get("status") or "unknown"
         source_ok = bool(source and source.is_dir())
         index_ok = bool(index_path and index_path.is_file())
@@ -104,12 +130,11 @@ def resolve_search_base(kb_id="primary"):
     if not source.is_dir():
         raise ValueError("原知识库文件夹目前无法访问，请检查磁盘或文件夹位置。")
 
-    # 索引路径由本程序的知识库 ID 决定，不直接信任注册表里可被修改的路径字段。
+    # 索引路径默认由知识库 ID 决定；只有登记在本项目数据目录下的共享索引才复用注册表路径，
+    # 以免信任任意可被改写的路径字段。
     if not re.fullmatch(r"[a-f0-9]{12}", kb_id):
         raise KeyError("知识库标识无效，请从知识库管理页面重新登记。")
-    base_dir = MANAGED_ROOT / kb_id
-    db_path = base_dir / "index" / "kb_index.db"
-    qdrant_path = base_dir / "qdrant"
+    db_path, qdrant_path = _record_index_paths(record, kb_id)
     if not db_path.is_file():
         raise ValueError("所选知识库的文本索引文件缺失，请重新建立索引。")
     return {"id": kb_id, "db_path": db_path, "qdrant_path": qdrant_path,
@@ -241,6 +266,10 @@ def run_index_job(kb_id):
     record = _get_record(kb_id)
     if not record:
         return
+    db_path, qdrant_path = _record_index_paths(record, kb_id)
+    if db_path is not None:
+        record["index_path"] = str(db_path)
+        record["qdrant_path"] = str(qdrant_path)
     record["status"] = "indexing"
     record["progress"] = "正在读取 Markdown 并解析笔记链接"
     record["error"] = None

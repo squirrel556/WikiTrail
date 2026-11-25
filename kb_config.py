@@ -103,6 +103,10 @@ NOTE_TYPE_FALLBACK = "原始笔记"
 # 不能只看类型（若将来概念页被人工补了正文，就应允许它作证据）。
 NON_EVIDENCE_NOTE_TYPES = {"目录"}
 
+# EVIDENCE_TEXT_LIMIT：每条证据送进回答提示词时截取的原文上限（完整原文在索引库里可回链）。
+# 放在这里是因为两条线（RAG 的 kb_search.compose / Wiki 的 kb_citation）都按同一个口径截断。
+EVIDENCE_TEXT_LIMIT = 500
+
 
 def classify_note_type(rel_path: str) -> str:
     """根据相对路径判断笔记类型。
@@ -159,16 +163,31 @@ QDRANT_PATH: Path = DATA_DIR / "qdrant"
 QDRANT_COLLECTION = "kb_chunks"
 
 # EMBED_MODEL_NAME：embedding（向量嵌入）模型名称，传给 fastembed 使用。
-# 选定 BAAI/bge-small-zh-v1.5（北京智源 BAAI 的通用中文向量模型，small 版）：
-#   1. 专为中文语料优化，本知识库全是中文笔记；
-#   2. 体积仅约 0.09GB、512 维，本地 CPU 可流畅运行；
-#   3. fastembed 本地加载 ONNX 模型推理，不调用任何外部付费 API。
-EMBED_MODEL_NAME = "BAAI/bge-small-zh-v1.5"
+# 2026-11-21 更换：BAAI/bge-small-zh-v1.5 → jinaai/jina-embeddings-v3。
+# 为什么换（实测撞出来的）：
+#   原模型是**纯中文词表**，`NovaForge`、`Redis`、`Git`、`LLM` 这些英文词被切成相同的
+#   未知 token，编码出来是完全一样的向量（两两点积 1.000），向量召回直接失效——
+#   查「LLM」会和所有英文实体拿到 1.0 的相似度。本库有 80 多个英文实体，必须中英都能编码。
+#
+# 为什么是 v3：1024 维、多语言、8k 上下文，词库放大后区分度更好；
+#   权重 2.29 GB，走代理下载 2 分钟（不走代理时 hf-mirror 只有 0.22 MB/s，要 3 小时）。
+#   中途试过 paraphrase-multilingual-MiniLM（384 维，0.22 GB）——能用，但维度低一档，
+#   既然代理已通就还用 1024 维的。
+EMBED_MODEL_NAME = "jinaai/jina-embeddings-v3"
 
-# EMBED_QUERY_PREFIX：BGE 系列中文模型的查询侧指令前缀（官方推荐用法）。
-# BGE 模型训练时查询句带有这个前缀指令、文档句不带，检索时两侧处理不对称效果更好。
-# 中文含义：「为这个句子生成表示以用于检索相关文章」。
-EMBED_QUERY_PREFIX = "为这个句子生成表示以用于检索相关文章："
+# MODEL_CACHE_DIR：embedding 模型权重的本地缓存目录。
+# 为什么必须显式指定：fastembed 默认把模型放在系统临时目录（<TEMP>/fastembed_cache），
+# 而 Windows 清理临时文件时会整目录删除，后果是下次启动重新下载约 90MB 模型，
+# 离线环境下直接报「Could not load model ... from any source」。
+# 放在项目内可保证「一次下载、长期可用」，也便于把 models/ 加进 .gitignore 而不误提交。
+# 可用环境变量 KB_MODEL_CACHE 覆盖（企业部署时可指向共享盘，多实例复用一份权重）。
+MODEL_CACHE_DIR: Path = Path(os.environ.get("KB_MODEL_CACHE") or PROJECT_ROOT / "models" / "fastembed")
+
+# EMBED_QUERY_PREFIX：查询侧指令前缀。
+# 原值「为这个句子生成表示以用于检索相关文章：」是 BGE 中文模型的官方用法，**换模型后必须清空**：
+#   jina-v3 的指令是英文 task 参数（retrieval.query / retrieval.passage），
+#   硬套中文前缀只会把查询句污染成「为这个句子生成表示……LLM 是什么」，反而降低命中。
+EMBED_QUERY_PREFIX = ""
 
 
 # ============== LLM Wiki 流程配置（目录驱动检索问答）==============

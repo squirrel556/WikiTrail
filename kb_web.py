@@ -19,7 +19,9 @@
 # 然后浏览器打开 http://127.0.0.1:5000
 
 import json
+import os
 import sqlite3
+import sys
 
 from flask import Flask, Response, jsonify, render_template, request, stream_with_context
 
@@ -29,6 +31,13 @@ from kb_config import DB_PATH, PROJECT_ROOT, VAULT_ROOT, WIKI_MAX_HOPS, WIKI_MAX
 from kb_wiki import KBWikiAgent
 from kb_library import (create_local_vault, get_job, get_searchable_bases,
                         list_imported_bases, resolve_search_base, start_index_job)
+
+# 切片体检工具按 SPEC 4.1.1 放在 tools/ 下（不是常规包，没有 __init__.py），
+# 导入前先把该目录加进模块搜索路径；用脚本方式跑（python tools/chunk_health.py）不受影响。
+_TOOLS_DIR = str(PROJECT_ROOT / "tools")
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
+import chunk_health  # noqa: E402  （必须在加完 sys.path 之后，见上）
 
 # ============== 问答引擎单例 ==============
 
@@ -170,6 +179,93 @@ def api_knowledge_base_job(kb_id):
     return jsonify({"job": job, "knowledge_bases": list_imported_bases()})
 
 
+@app.route("/api/chunk/advice", methods=["GET"])
+def api_chunk_advice():
+    """切片体检：块分布 + 推荐参数 + 当前生效参数（只读，不写库）。
+
+    查询参数 kb_id（默认 primary）。返回结构见 tools/chunk_health.health_report：
+    metrics（分布）/ recommend（推荐）/ current（当前生效）/ needs_rebuild / text（界面文案）。
+    """
+    kb_id = request.args.get("kb_id") or "primary"
+    try:
+        scope = resolve_search_base(kb_id)
+    except KeyError as exc:
+        return jsonify({"error": exc.args[0] if exc.args else "找不到所选知识库"}), 404
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 409
+    db_path = str(scope["db_path"])
+    if not os.path.isfile(db_path):
+        return jsonify({"error": "这个知识库还没有建索引，无法体检"}), 409
+    try:
+        report = chunk_health.health_report(db_path)
+    except sqlite3.Error as exc:
+        return jsonify({"error": f"读取索引库失败：{exc}"}), 500
+    report["kb_id"] = scope["id"]
+    return jsonify(report)
+
+
+@app.route("/api/chunk/config", methods=["POST"])
+def api_chunk_config():
+    """保存用户自定义的单块上限（400~1600），返回预计块数与粗估耗时。
+
+    请求 JSON：{kb_id, target_chars, confirm}
+      target_chars —— 用户填的单块上限；confirm=false 时只估算不落盘（"应用前先看看代价"）。
+    返回 JSON：{target_chars, source, estimate{blocks,seconds}, needs_rebuild, rebuild_hint}。
+    注意：改参数只决定"下次重建怎么切"，本身不触发重建——重建要用户自己点。
+    """
+    body = request.get_json(silent=True) or {}
+    kb_id = body.get("kb_id") or "primary"
+    try:
+        scope = resolve_search_base(kb_id)
+    except KeyError as exc:
+        return jsonify({"error": exc.args[0] if exc.args else "找不到所选知识库"}), 404
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 409
+    db_path = str(scope["db_path"])
+    if not os.path.isfile(db_path):
+        return jsonify({"error": "这个知识库还没有建索引，无法设置切片参数"}), 409
+
+    try:
+        target = int(body.get("target_chars"))
+    except (TypeError, ValueError):
+        return jsonify({"error": "单块上限必须是 %d 到 %d 之间的整数"
+                        % (chunk_health.TARGET_MIN, chunk_health.TARGET_MAX)}), 400
+    if not chunk_health.TARGET_MIN <= target <= chunk_health.TARGET_MAX:
+        return jsonify({"error": "单块上限必须是 %d 到 %d 之间的整数"
+                        % (chunk_health.TARGET_MIN, chunk_health.TARGET_MAX)}), 400
+
+    try:
+        report = chunk_health.health_report(db_path, target_override=target)
+    except sqlite3.Error as exc:
+        return jsonify({"error": f"读取索引库失败：{exc}"}), 500
+
+    applied = body.get("confirm") is not False
+    rec = report["recommend"]
+    needs_rebuild = report["needs_rebuild"]
+    if applied:
+        source = "auto" if target == rec["target_chars"] else "user"
+        chunk_health.save_advice(db_path, report, source=source, target=target)
+        # 落盘后重算一次：此时"当前值"就是刚存的这个数，是否还要重建由它和推荐值的差决定
+        needs_rebuild = chunk_health.health_report(db_path)["needs_rebuild"]
+    else:
+        source = "preview"
+    est = report["estimate"]
+    if applied:
+        hint = "已保存，重建后生效：预计 %d 块，粗估 %d 秒" % (est["blocks"], est["seconds"])
+    else:
+        hint = "未保存（仅估算）：按 %d 字切预计 %d 块，粗估 %d 秒" % (target, est["blocks"], est["seconds"])
+    return jsonify({
+        "kb_id": scope["id"],
+        "target_chars": target,
+        "source": source,
+        "applied": applied,
+        "estimate": est,
+        "recommend": rec,
+        "needs_rebuild": needs_rebuild,
+        "rebuild_hint": hint,
+    })
+
+
 @app.route("/api/ask", methods=["POST"])
 def api_ask():
     """智能问答接口：混合检索 + 融合排序 + 证据型回答。
@@ -198,13 +294,14 @@ def api_ask():
 
 @app.route("/api/search", methods=["POST"])
 def api_search():
-    """全文检索接口（KBSearch.search）。
+    """全文检索接口（KBAnswer.search_direct，RAG 线只做直接检索）。
 
-    请求 JSON：{query, note_type, tag, dir_prefix, limit, hops}
+    请求 JSON：{query, note_type, tag, dir_prefix, limit}
       note_type  —— 笔记类型过滤（知识页/概念/实体/目录/原始笔记，可空）；
       tag        —— 标签过滤（可空）；dir_prefix —— 目录前缀过滤（可空）；
-      limit      —— 每类结果最大条数（默认 10）；hops —— 双链扩展跳数（默认 1）。
-    返回 JSON：{query, direct_hits, node_hits, link_expansions}。
+      limit      —— 每类结果最大条数（默认 10）。
+      hops       —— 已废弃：RAG 线不做双链扩展，传入会被忽略（仅为旧前端兼容保留）。
+    返回 JSON：{query, direct_hits, node_hits, link_expansions}（后两项恒为空列表）。
     """
     body = request.get_json(force=True)
     query = (body.get("query") or "").strip()
@@ -213,13 +310,12 @@ def api_search():
     engine, error = _requested_engine(body)
     if error:
         return error
-    result = engine.searcher.search(
+    result = engine.search_direct(
         query=query,
         note_type=body.get("note_type") or None,
         tag=body.get("tag") or None,
         dir_prefix=body.get("dir_prefix") or None,
         limit=int(body.get("limit") or 10),
-        hops=int(body.get("hops") or 1),
     )
     return jsonify(result)
 

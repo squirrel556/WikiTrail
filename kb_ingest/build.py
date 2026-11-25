@@ -1,0 +1,300 @@
+# -*- coding: utf-8 -*-
+# ============== 模块名称：build（建库编排：一条命令跑完整条链）==============
+# 模块名由来：build = 构建。把 T2→T6 六个步骤串成一次可重复执行的流程。
+#
+# 为什么必须有这一层（用户的原话：项目是拿给别人用的）：
+#   别人 clone 下来，不可能记得住四条命令、六个参数、谁依赖谁。
+#   有了 build，他只需要一句：
+#       python -m kb_ingest.build --source "D:/我的笔记"
+#   剩下的抽词、精筛、归并、渲染、建索引，全在这里串好。
+#
+# 三条硬要求（用户定的）：
+#   1. **调用大模型之前先报预计费用并等确认**——精筛是全流程唯一花钱的步骤，
+#      不能让人不知不觉花掉一笔钱。--yes 可以跳过确认（脚本/自动化用）。
+#   2. **增量**：笔记内容没变就不重新调模型。用内容哈希判断，不用修改时间
+#      （改时间不改内容、拷贝文件都会让时间变，但内容哈希不会）。
+#   3. **只写 _wiki，不碰原文**。整个流程对 source 目录只读。
+#
+# 断点续跑的取舍：
+#   精筛一批 20 个词、85 批要跑十几分钟。中途断了不想从头再来。
+#   做法：每批结果追加进 data/refine_batches.jsonl，重跑时先加载已完成的批次，
+#   跳过这些词。批的粒度用"词集合"判断，不依赖顺序——顺序变了也能对上。
+
+"""建库编排：从笔记目录一路跑到 Wiki 页面 + 索引表。
+
+用法：
+    python -m kb_ingest.build --source "D:/我的笔记" --wiki-out "D:/我的笔记/_wiki"
+    python -m kb_ingest.build --source ... --rebuild --yes     # 全量重建，不问
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from kb_ingest.aggregate import collect
+from kb_ingest.blocks import write_knowledge_pages
+from kb_ingest.index_table import DEFAULT_DB, build_index
+from kb_ingest.refine import merge_by_alias, refine_terms
+from kb_ingest.render import _collect_sources, render
+from kb_ingest.schema import RefinedGroup
+from kb_parser import parse_markdown
+
+# 中间产物的落地目录（项目内，不进笔记库）。
+# 做成参数而不是写死全局：测试需要指到临时目录，否则会覆盖项目里的真实产物。
+DEFAULT_WORK_DIR = Path("data")
+
+# 单价的默认值，单位「元 / 百万 token」。
+# 为什么写成常量而不是硬编码进算式：价格会变，用户也能换模型；
+# 这里只是给"心里有个数"用的量级，不是账单。
+PRICE_IN_PER_M = 1.0
+PRICE_OUT_PER_M = 2.0
+
+# 每个词的 token 消耗，用来估费用。输入相对稳定，输出波动很大：
+#   全量 1,684 词实测是 224 / 74（保留率 18%，大部分词被丢掉，输出少）；
+#   小批量试跑时保留率能到 90%，输出升到 600 以上（20 词实跑 16,176 token ≈ 809/词）。
+# 取 200 是偏保守的中间值——宁可把话说重一点，也不能让人以为花 1 毛结果花了 1 块。
+TOKENS_IN_PER_TERM = 224
+TOKENS_OUT_PER_TERM = 200
+
+
+@dataclass
+class BuildStats:
+    notes: int = 0
+    reused: bool = False
+    terms: int = 0
+    groups: int = 0
+    pages: int = 0
+    links: int = 0
+    isolated: int = 0
+    index_pages: int = 0
+    aliases: int = 0
+    knowledge_pages: int = 0
+    knowledge_blocks: int = 0
+    elapsed_s: float = 0.0
+    steps: list = field(default_factory=list)
+
+
+def _fingerprint(notes: list[tuple[str, str]]) -> str:
+    """算源笔记的内容指纹：按路径排序后，把"路径 + 内容"逐个喂进 SHA-256。
+
+    为什么用内容哈希而不是修改时间：
+      拷贝、解压、同步盘都会改 mtime 但内容没变；反过来，同一秒内改两次内容也可能漏判。
+      内容哈希只看"字变没变"，这是增量该有的判据。
+    """
+    h = hashlib.sha256()
+    for rel, text in sorted(notes):
+        h.update(rel.encode("utf-8"))
+        h.update(b"\0")
+        h.update(text.encode("utf-8"))
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def estimate_cost(n_terms: int) -> tuple[int, int, float]:
+    """按词数估算精筛的 token 与费用，返回 (输入 token, 输出 token, 元)。
+
+    为什么要估：精筛是全流程唯一花钱的步骤，1,684 个词要跑十几分钟、几元钱。
+    不提前说明就开跑，等于替用户花钱不打招呼。
+    """
+    in_tok = n_terms * TOKENS_IN_PER_TERM
+    out_tok = n_terms * TOKENS_OUT_PER_TERM
+    cost = in_tok / 1_000_000 * PRICE_IN_PER_M + out_tok / 1_000_000 * PRICE_OUT_PER_M
+    return in_tok, out_tok, cost
+
+
+def _load_state(path: Path) -> dict:
+    if path.exists():
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {}
+    return {}
+
+
+def _save_state(path: Path, state: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _load_groups(path: Path) -> dict[str, RefinedGroup]:
+    if not path.exists():
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return {g["canonical"]: RefinedGroup.model_validate(g) for g in data.get("groups", [])}
+
+
+def _read_notes(src: Path) -> list[tuple[str, str]]:
+    """读源目录下全部 .md。排除 _wiki 与 .obsidian——产物不能当语料（自我污染）。"""
+    notes = []
+    for p in sorted(src.rglob("*.md")):
+        rel = str(p.relative_to(src))
+        if any(part in ("_wiki", ".obsidian") for part in Path(rel).parts[:-1]):
+            continue
+        notes.append((rel, p.read_text(encoding="utf-8", errors="ignore")))
+    return notes
+
+
+def _parse_notes(src: Path, notes: list[tuple[str, str]]) -> list:
+    """把已读入的笔记解析成 ParsedDoc（切知识页要用正文行号与标题结构）。
+
+    单篇解析失败只跳过这一篇：建库不该因为一个坏文件整条链崩掉。
+    """
+    docs = []
+    for rel, _text in notes:
+        try:
+            docs.append(parse_markdown(src / rel, rel))
+        except (OSError, ValueError):
+            continue
+    return docs
+
+
+def build(
+    source: Path,
+    wiki_out: Path,
+    *,
+    rebuild: bool = False,
+    limit: int = 0,
+    yes: bool = False,
+    db_path: Path = DEFAULT_DB,
+    work_dir: Path = DEFAULT_WORK_DIR,
+    progress=print,
+) -> BuildStats:
+    """跑完整条建库链，返回统计。
+
+    参数 source：笔记目录（只读）；
+    参数 wiki_out：产物目录（通常是 <source>/_wiki）；
+    参数 rebuild：忽略缓存，从抽词开始重跑；
+    参数 limit：只处理前 N 个词（调试/试跑用）；
+    参数 yes：跳过费用确认（自动化用）；
+    参数 db_path：索引库位置（库外）；
+    参数 work_dir：中间产物目录（默认项目内 data/）。
+    """
+    stats = BuildStats()
+    t0 = time.time()
+    state_path = work_dir / "build_state.json"
+    groups_file = work_dir / "refined_groups.json"
+
+    notes = _read_notes(source)
+    stats.notes = len(notes)
+    if not notes:
+        raise SystemExit(f"目录里没有 .md 文件：{source}")
+    progress(f"[1/5] 读入 {len(notes)} 篇笔记")
+
+    fp = _fingerprint(notes)
+    state = _load_state(state_path)
+
+    # ---------- 增量判断 ----------
+    can_reuse = (
+        not rebuild
+        and state.get("fingerprint") == fp
+        and state.get("limit", 0) == limit
+        and groups_file.exists()
+    )
+    if can_reuse:
+        groups = _load_groups(groups_file)
+        stats.reused = True
+        stats.groups = len(groups)
+        progress(f"[2/5] 笔记内容未变（指纹 {fp[:8]}），复用已有 {len(groups)} 组，跳过精筛")
+    else:
+        # ---------- 抽词 ----------
+        terms = collect(notes)
+        if limit:
+            terms = dict(list(terms.items())[:limit])
+        stats.terms = len(terms)
+        progress(f"[2/5] 抽出 {len(terms)} 个候选词")
+
+        in_tok, out_tok, cost = estimate_cost(len(terms))
+        progress(f"      预计消耗约 {in_tok + out_tok:,} token（输入 {in_tok:,} / 输出 {out_tok:,}），"
+                 f"约 {cost:.2f} 元")
+        if not yes:
+            answer = input("      继续调用大模型？[y/N] ").strip().lower()
+            if answer not in ("y", "yes"):
+                progress("已取消，没有花钱。")
+                raise SystemExit(1)
+
+        # ---------- 精筛 ----------
+        t = time.time()
+        kept, refine_stats = refine_terms(terms, progress=False)
+        progress(f"[3/5] 精筛完成：{len(kept)} 组（{refine_stats.ok_batches}/{refine_stats.batches} 批，"
+                 f"{time.time() - t:.0f}s，token {refine_stats.input_tokens + refine_stats.output_tokens:,}）")
+        if refine_stats.failed_batches:
+            progress(f"      ⚠ {refine_stats.failed_batches} 批判定失败，已记入 data/refine_failed.jsonl")
+
+        # ---------- 归并 ----------
+        groups, merges = merge_by_alias(kept)
+        stats.groups = len(groups)
+        progress(f"[4/5] 归并同义写法：{len(kept)} → {len(groups)} 组（合并 {len(merges)} 组）")
+
+        groups_file.parent.mkdir(parents=True, exist_ok=True)
+        groups_file.write_text(json.dumps(
+            {"count": len(groups), "merges": merges, "groups": [g.model_dump() for g in groups.values()]},
+            ensure_ascii=False, indent=2), encoding="utf-8")
+        _save_state(state_path, {"fingerprint": fp, "limit": limit, "groups": len(groups),
+                                 "updated": time.strftime("%Y-%m-%d %H:%M:%S")})
+
+    # ---------- 渲染 ----------
+    t = time.time()
+    rs = render(groups, notes, wiki_out)
+    stats.pages = rs.pages
+    stats.links = rs.cooccur_links
+    stats.isolated = rs.isolated
+    progress(f"[5/5] 渲染 {rs.pages} 页，双链 {rs.cooccur_links} 条，"
+             f"孤立 {rs.isolated} 页（{time.time() - t:.1f}s）")
+
+    # ---------- 知识页（长文切块，2026-11-25 新增） ----------
+    # 放在渲染之后：枢纽页的双链依赖 entities 列表，而知识页只是原文副本，
+    # 两者互不依赖，谁先谁后都不影响正确性；放这里是为了日志顺序与文档一致。
+    t = time.time()
+    kp = write_knowledge_pages(_parse_notes(source, notes), wiki_out)
+    stats.knowledge_pages = kp["pages"]
+    stats.knowledge_blocks = kp["blocks"]
+    progress(f"      知识页：{kp['docs']} 篇笔记 → {kp['pages']} 页"
+             f"（整篇 {kp['whole']} / 分块 {kp['blocks']}"
+             + (f"，清理旧页 {kp['removed']}" if kp.get("removed") else "")
+             + f"，{time.time() - t:.1f}s）")
+
+    # ---------- 索引 ----------
+    source_map = {k: [rel for rel, _a in v] for k, v in _collect_sources(groups, notes).items()}
+    idx = build_index(groups, db_path, wiki_root=wiki_out, sources=source_map)
+    stats.index_pages = idx["pages"]
+    stats.aliases = idx["aliases"]
+    progress(f"      索引：{idx['pages']} 页 / {idx['aliases']} 条别名 / {idx['blocks']} 个知识页块 → {db_path}")
+    if idx["missing_pages"]:
+        progress(f"      ⚠ {idx['missing_pages']} 个页面文件不存在（索引与产物脱节）")
+
+    stats.elapsed_s = time.time() - t0
+    progress(f"完成，耗时 {stats.elapsed_s:.1f}s")
+    return stats
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="一条命令建库：抽词 → 精筛 → 归并 → 渲染 → 索引")
+    parser.add_argument("--source", required=True, help="笔记目录（只读）")
+    parser.add_argument("--wiki-out", help="产物目录，默认 <source>/_wiki")
+    parser.add_argument("--db", default=str(DEFAULT_DB), help="索引库路径（默认在笔记库外）")
+    parser.add_argument("--work-dir", default=str(DEFAULT_WORK_DIR),
+                        help="中间产物目录（默认 data/；试跑时指到临时目录，避免覆盖正式产物）")
+    parser.add_argument("--rebuild", action="store_true", help="忽略缓存，从抽词重跑")
+    parser.add_argument("--limit", type=int, default=0, help="只处理前 N 个词（试跑用）")
+    parser.add_argument("--yes", action="store_true", help="跳过费用确认")
+    args = parser.parse_args(argv)
+
+    src = Path(args.source)
+    if not src.is_dir():
+        print(f"目录不存在：{src}")
+        return 2
+
+    out = Path(args.wiki_out) if args.wiki_out else src / "_wiki"
+    build(src, out, rebuild=args.rebuild, limit=args.limit,
+          yes=args.yes, db_path=Path(args.db), work_dir=Path(args.work_dir))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,30 @@
+{
+  "all": {
+    "count": 1,
+    "recall@24": 1.0,
+    "decision_hit": 0.0,
+    "citation_accuracy": 0.0,
+    "citation_self_consistent": 1.0,
+    "elapsed_ms_mean": 4482.658699998865,
+    "elapsed_ms_median": 4482.658699998865,
+    "decision_tokens": 2468,
+    "answer_tokens": 1395,
+    "disambig_all_listed": 0.0,
+    "disambig_listed_ratio": 0.0,
+    "disambig_distinct_cited": 0
+  },
+  "disambig": {
+    "count": 1,
+    "recall@24": 1.0,
+    "decision_hit": 0.0,
+    "citation_accuracy": 0.0,
+    "citation_self_consistent": 1.0,
+    "elapsed_ms_mean": 4482.658699998865,
+    "elapsed_ms_median": 4482.658699998865,
+    "decision_tokens": 2468,
+    "answer_tokens": 1395,
+    "disambig_all_listed": 0.0,
+    "disambig_listed_ratio": 0.0,
+    "disambig_distinct_cited": 0
+  }
+}

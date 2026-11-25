@@ -1,0 +1,110 @@
+# -*- coding: utf-8 -*-
+# ============== 测试：索引表的三层匹配与下限规则 ==============
+# 对应这轮定的契约：
+#   - 精确匹配（忽略大小写与空格）
+#   - 包含匹配有三个下限：至少 2 字、只取最长命中、占查询长度 30% 以上
+#   - 查不到要返回空（不能硬凑一个不相干的页）
+#
+# 运行：.venv\Scripts\python.exe -m pytest tests/test_index_table.py -q
+
+from kb_ingest.index_table import MIN_COVER_RATIO, build_index, lookup
+from kb_ingest.schema import RefinedGroup
+
+
+def _g(canonical, aliases=None, *, type="concept", links=None) -> RefinedGroup:
+    return RefinedGroup(canonical=canonical, aliases=aliases or [], type=type,
+                        definition="定义", links=links or [], confidence=0.9)
+
+
+def _db(tmp_path, groups):
+    db = tmp_path / "index.db"
+    build_index(groups, db)
+    return db
+
+
+BASE = {
+    "大语言模型": _g("大语言模型", ["LLM", "大模型", "大语言模型"], links=["RAG"]),
+    "RAG": _g("RAG", ["检索增强生成", "检索增强"], links=["大语言模型"]),
+    "检索": _g("检索", type="concept"),
+    "DeepSeek": _g("DeepSeek", type="entity"),
+}
+
+
+def test_exact_hit_by_canonical(tmp_path):
+    db = _db(tmp_path, BASE)
+    hits = lookup("RAG", db)
+    assert hits and hits[0]["canonical"] == "RAG"
+
+
+def test_exact_hit_is_case_and_space_insensitive(tmp_path):
+    """大小写和空格不该影响命中——用户不会严格照抄页面标题。"""
+    db = _db(tmp_path, BASE)
+    assert lookup("llm", db)[0]["canonical"] == "大语言模型"
+    assert lookup(" Deep Seek ", db)[0]["canonical"] == "DeepSeek"
+
+
+def test_alias_maps_to_canonical(tmp_path):
+    """问「大模型」，索引里正名是「大语言模型」，要靠别名表桥接。"""
+    db = _db(tmp_path, BASE)
+    hits = lookup("大模型", db)
+    assert hits[0]["canonical"] == "大语言模型"
+
+
+def test_contains_match_picks_longest(tmp_path):
+    """「检索增强」既包含「检索」也命中「检索增强」这个别名，必须取最长。"""
+    db = _db(tmp_path, BASE)
+    hits = lookup("检索增强是什么", db)
+    assert hits[0]["canonical"] == "RAG"
+
+
+def test_short_term_does_not_swallow_long_query(tmp_path):
+    """2 字词命中 8 字问题时比例不足 30%，不能采用——否则「检索」会吃掉一切。"""
+    db = _db(tmp_path, BASE)
+    hits = lookup("检索增强生成和向量检索的关系", db)
+    assert all(h["canonical"] != "检索" or len("检索") >= len("检索增强生成和向量检索的关系") * MIN_COVER_RATIO
+               for h in hits)
+
+
+def test_reverse_contains_prefers_longer_alias(tmp_path):
+    """「检索增强」不在别名表里，但它是「检索增强生成」的前缀，应该命中 RAG 而不是「检索」。"""
+    groups = {
+        "RAG": _g("RAG", ["检索增强生成"]),
+        "检索": _g("检索"),
+    }
+    db = _db(tmp_path, groups)
+    hits = lookup("检索增强", db)
+    assert hits[0]["canonical"] == "RAG", f"实际命中：{[h['canonical'] for h in hits]}"
+
+
+def test_two_entities_in_one_question(tmp_path):
+    """长问句里的两个短实体都要召回：整句算比例会把 RAG(3/13) 误杀。"""
+    db = _db(tmp_path, BASE)
+    hits = lookup("RAG 和 LLM 什么关系", db)
+    names = {h["canonical"] for h in hits}
+    assert "RAG" in names and "大语言模型" in names
+
+
+def test_unknown_returns_empty(tmp_path):
+    """库里没有就必须返回空，不能硬匹配一个不相干的页。"""
+    db = _db(tmp_path, BASE)
+    assert lookup("量子纠缠", db) == []
+    assert lookup("", db) == []
+
+
+def test_limit_is_respected(tmp_path):
+    db = _db(tmp_path, BASE)
+    assert len(lookup("检索增强生成", db, limit=1)) <= 1
+
+
+def test_build_reports_page_count(tmp_path):
+    db = tmp_path / "x.db"
+    stats = build_index(BASE, db)
+    assert stats["pages"] == 4
+    assert stats["aliases"] >= 4      # 正名 + 别名都进表
+
+
+def test_missing_page_is_counted(tmp_path):
+    """产物目录里没有对应文件时要说出来，防止索引和页面脱节。"""
+    db = tmp_path / "y.db"
+    stats = build_index(BASE, db, wiki_root=tmp_path)
+    assert stats["missing_pages"] == 4

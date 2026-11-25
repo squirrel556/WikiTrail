@@ -1,0 +1,260 @@
+# -*- coding: utf-8 -*-
+# ============== 测试：精筛的组校验、字面归并、全局归并降级 ==============
+# 对应这轮返工的三条契约：
+#   1. 模型输出的是「组」，不是「一条一个词」；漏词/重复词要能被说人话地拒绝
+#   2. 字面归一（大小写/复数）必须在模型归并之后再补一刀
+#   3. 全局归并失败要降级成字面归并，不能让建库停住
+#
+# 全部离线：LLM 调用被 monkeypatch 掉，不花钱。
+#
+# 运行：.venv\Scripts\python.exe -m pytest tests/test_refine.py -q
+
+import json
+
+import pytest
+
+from kb_ingest.refine import (
+    _coerce_group,
+    _fix_links,
+    _literal_union,
+    _validate_groups,
+    merge_by_alias,
+    merge_groups,
+    refine_terms,
+)
+from kb_ingest.schema import RefinedGroup, TermCandidate
+
+
+def _g(canonical: str, aliases=None, *, type="concept", conf: float = 0.8,
+       definition="一句话定义", links=None) -> RefinedGroup:
+    return RefinedGroup(
+        canonical=canonical, aliases=aliases or [], type=type,
+        definition=definition, links=links or [], confidence=conf,
+    )
+
+
+def _c(term: str, freq: int) -> TermCandidate:
+    return TermCandidate(term=term, frequency=freq, contexts=["上下文"])
+
+
+# ---------------- 组校验 ----------------
+
+
+def test_validate_accepts_grouped_output():
+    payload = json.dumps({"groups": [
+        {"canonical": "大模型", "aliases": ["大语言模型", "LLM"],
+         "type": "concept", "definition": "参数规模巨大的语言模型", "confidence": 0.9},
+    ]}, ensure_ascii=False)
+    out = _validate_groups(payload, ["大模型", "大语言模型", "LLM"])
+    assert len(out) == 1
+    assert out[0].aliases == ["大语言模型", "LLM"]
+
+
+def test_validate_rejects_empty_content():
+    """DeepSeek 会偶发返回空 content——必须显式判，不能当成"没有词"混过去。"""
+    with pytest.raises(ValueError, match="为空"):
+        _validate_groups("   ", ["微服务"])
+
+
+def test_validate_rejects_bad_json():
+    with pytest.raises(ValueError, match="不是合法 JSON"):
+        _validate_groups('{"groups": [', ["微服务"])
+
+
+def test_validate_rejects_missing_groups_key():
+    with pytest.raises(ValueError, match="groups"):
+        _validate_groups('{"items": []}', ["微服务"])
+
+
+def test_validate_reports_missing_terms():
+    """漏词必须报出来——否则这个词悄悄没有结果，建库时凭空消失。"""
+    payload = json.dumps({"groups": [
+        {"canonical": "微服务", "aliases": [], "type": "concept",
+         "definition": "x", "confidence": 0.9},
+    ]}, ensure_ascii=False)
+    with pytest.raises(ValueError, match="漏了这些词"):
+        _validate_groups(payload, ["微服务", "容器化"])
+
+
+def test_validate_rejects_duplicate_membership():
+    """同一个词出现在两个组里，会导致两页争夺同一个别名。"""
+    payload = json.dumps({"groups": [
+        {"canonical": "RAG", "aliases": ["检索增强"], "type": "concept",
+         "definition": "x", "confidence": 0.9},
+        {"canonical": "检索增强", "aliases": [], "type": "concept",
+         "definition": "y", "confidence": 0.8},
+    ]}, ensure_ascii=False)
+    with pytest.raises(ValueError, match="重复"):
+        _validate_groups(payload, ["RAG", "检索增强"])
+
+
+def test_validate_reports_bad_enum():
+    """模型把 concept 写成"概念"是常见错法，错误信息要指到具体字段。"""
+    payload = json.dumps({"groups": [
+        {"canonical": "微服务", "aliases": [], "type": "概念",
+         "definition": "x", "confidence": 0.9},
+    ]}, ensure_ascii=False)
+    with pytest.raises(ValueError, match="字段不合规"):
+        _validate_groups(payload, ["微服务"])
+
+
+def test_canonical_cannot_contain_path_separator():
+    """canonical 会直接变成文件名，含斜杠会写到目录外面去。"""
+    with pytest.raises(Exception):
+        _g("a/b")
+
+
+# ---------------- 字面归并 ----------------
+
+
+def test_literal_union_merges_case_and_plural():
+    """Skill / skills / SKILLS 字面上就是同一个词，模型漏判时这里要补上。"""
+    groups = {"Skill": _g("Skill", conf=0.9), "skills": _g("skills", conf=0.8)}
+    merged, records = _literal_union(groups)
+    assert list(merged) == ["Skill"]          # 置信度高者当主词
+    assert "skills" in merged["Skill"].aliases
+    assert len(records) == 1
+
+
+def test_literal_union_keeps_short_words_intact():
+    """is / as 这类两字词不能被削掉尾字母。"""
+    groups = {"is": _g("is"), "as": _g("as")}
+    merged, _ = _literal_union(groups)
+    assert set(merged) == {"is", "as"}
+
+
+# ---------------- 链接 ----------------
+
+
+def test_fix_links_drops_unknown_and_self():
+    existing = {"Agent": _g("Agent"), "RAG": _g("RAG")}
+    assert _fix_links(["RAG", "根本不存在的词", "Agent"], "Agent", existing) == ["RAG"]
+
+
+# ---------------- 别名图归并（默认路径）----------------
+
+
+def test_merge_by_alias_merges_across_groups():
+    """模型在阶段一写下的 aliases 就是归并依据：模型/大模型/LLM 要并成一页。"""
+    groups = {
+        "模型": _g("模型", ["大模型", "LLM"], conf=0.8),
+        "大模型": _g("大模型", conf=0.9),
+        "LLM": _g("LLM", conf=0.7),
+        "RAG": _g("RAG"),
+    }
+    merged, records = merge_by_alias(groups)
+    assert set(merged) == {"大模型", "RAG"}      # 主词取 confidence 最高
+    assert set(merged["大模型"].aliases) == {"模型", "LLM"}
+    assert records
+
+
+def test_merge_by_alias_keeps_unrelated_apart():
+    """没有别名关系、字面也不相近的词不能合。"""
+    groups = {"编码器": _g("编码器"), "解码器": _g("解码器")}
+    merged, records = merge_by_alias(groups)
+    assert set(merged) == {"编码器", "解码器"}
+    assert records == []
+
+
+def test_merge_by_alias_rewrites_links():
+    """链接指向被合并的词时，要改指主词，否则页面上是死链。"""
+    groups = {
+        "模型": _g("模型", ["大模型"], conf=0.8),
+        "大模型": _g("大模型", conf=0.9),
+        "RAG": _g("RAG", links=["模型"]),
+    }
+    merged, _ = merge_by_alias(groups)
+    assert merged["RAG"].links == ["大模型"]
+
+
+# ---------------- 全局归并（非默认路径）----------------
+
+
+def test_merge_groups_merges_by_model_output(monkeypatch):
+    """模型给出分组后，页数要按组收敛，别名要并进去。
+
+    模型输出的是**编号**（第 1 条是「大模型」、第 4 条是「RAG」），不是词名——
+    输出词名会让 301 个词撑爆输出上限，改成编号后只要一千多 token。
+    """
+    import kb_agent
+
+    monkeypatch.setattr(kb_agent, "chat_completion",
+                        lambda *a, **kw: {"groups": [[1, 2, 3], [4]]})
+    monkeypatch.setattr(kb_agent, "LAST_LLM_USAGE", {"input_tokens": 10, "output_tokens": 5})
+
+    groups = {
+        "大模型": _g("大模型", conf=0.9),
+        "大语言模型": _g("大语言模型", conf=0.7),
+        "LLM": _g("LLM", conf=0.8),
+        "RAG": _g("RAG"),
+    }
+    merged, records, usage = merge_groups(groups, cfg={})
+    assert set(merged) == {"大模型", "RAG"}
+    assert set(merged["大模型"].aliases) == {"大语言模型", "LLM"}
+    assert usage["fallback"] is False
+    assert records
+
+
+def test_merge_groups_falls_back_on_failure(monkeypatch):
+    """模型归并失败要降级，不能把建库卡死。"""
+    import kb_agent
+
+    monkeypatch.setattr(kb_agent, "chat_completion",
+                        lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("接口炸了")))
+    monkeypatch.setattr(kb_agent, "LAST_LLM_USAGE", {"input_tokens": 0, "output_tokens": 0})
+    monkeypatch.setattr("kb_ingest.refine.time.sleep", lambda _s: None)
+
+    groups = {"Skill": _g("Skill"), "skills": _g("skills"), "RAG": _g("RAG")}
+    merged, _records, usage = merge_groups(groups, cfg={}, progress=False)
+    assert usage["fallback"] is True
+    assert set(merged) == {"Skill", "RAG"}       # 字面归并仍然生效
+
+
+def test_merge_groups_skips_llm_for_single_group(monkeypatch):
+    """只有一个词时不该白花一次调用。"""
+    import kb_agent
+
+    def _boom(*a, **kw):
+        raise AssertionError("不该被调用")
+
+    monkeypatch.setattr(kb_agent, "chat_completion", _boom)
+    merged, records, usage = merge_groups({"RAG": _g("RAG")}, cfg={})
+    assert set(merged) == {"RAG"} and records == [] and usage["input_tokens"] == 0
+
+
+# ---------------- 兼容旧格式 ----------------
+
+
+def test_coerce_group_accepts_legacy_term_field():
+    """旧结果里字段叫 term，要能直接读进来做离线归并（省一次 50 万 token）。"""
+    raw = {"term": "Agent", "aliases": ["智能体"], "type": "concept",
+           "definition": "能自主执行任务的智能体", "links": [], "confidence": 0.9}
+    g = _coerce_group(raw)
+    assert g.canonical == "Agent" and g.aliases == ["智能体"]
+
+
+# ---------------- 失败隔离 ----------------
+
+
+def test_failed_batch_is_logged_and_others_continue(monkeypatch, tmp_path):
+    """一批判不出来，不能让整轮白跑：记录失败、继续下一批。"""
+    import kb_agent
+
+    monkeypatch.setattr(kb_agent, "chat_completion",
+                        lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("接口炸了")))
+    monkeypatch.setattr(kb_agent, "LAST_LLM_USAGE", {"input_tokens": 0, "output_tokens": 0})
+    monkeypatch.setattr("kb_ingest.refine.time.sleep", lambda _s: None)
+
+    terms = {"甲": _c("甲", 2), "乙": _c("乙", 3), "丙": _c("丙", 4)}
+    log = tmp_path / "failed.jsonl"
+    kept, stats = refine_terms(terms, batch_size=2, cfg={}, failed_log=log, progress=False)
+
+    assert kept == {}
+    assert stats.batches == 2 and stats.failed_batches == 2
+    lines = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
+    assert len(lines) == 2 and "接口炸了" in lines[0]["error"]
+
+
+def test_empty_terms_returns_empty():
+    kept, stats = refine_terms({}, cfg={})
+    assert kept == {} and stats.batches == 0

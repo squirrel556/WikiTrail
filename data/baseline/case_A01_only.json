@@ -1,0 +1,12 @@
+[
+ {
+  "id": "A01",
+  "type": "disambig",
+  "query": "「docker」是什么？如果知识库里有多个同名实体，请按实体分别列出各自结论并标明所属页面。",
+  "gold": [
+   "Wiki/concept/Docker.md",
+   "Wiki/entity/Docker.md"
+  ],
+  "note": "同名实体 2 个，考察消歧与分实体结论（模块 4 同名实体消歧单列指标）"
+ }
+]

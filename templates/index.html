@@ -548,6 +548,24 @@ details.tuning summary,details.trace summary { color:var(--c-primary); }
     .empty-title { font-size:18px; }
 }
 @media (prefers-reduced-motion:reduce) { .search-banner-art img { animation:none; } }
+/* ============== 切片参数体检（T21）============== */
+.chunk-card { margin-top: 14px; padding: 14px 16px; }
+.chunk-card > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; font-size: 12px; font-weight: 700; color: #465442; }
+.chunk-card > summary::-webkit-details-marker { display: none; }
+.chunk-card > summary::after { content: "展开"; color: #98a39d; font-size: 10px; font-weight: 400; }
+.chunk-card[open] > summary::after { content: "收起"; }
+.chunk-hint { margin-left: auto; color: #84918b; font-size: 10px; font-weight: 400; }
+.chunk-text { margin: 10px 0 8px; color: #5c6b5f; font-size: 11px; line-height: 1.65; }
+.chunk-facts { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.chunk-fact { padding: 3px 7px; border: 1px solid #e8e6dc; border-radius: 6px; background: #f5f4ed; color: #6b7468; font-size: 10px; }
+.chunk-fact b { color: #344e3c; font-weight: 700; }
+.chunk-est { display: flex; align-items: center; min-height: 34px; padding: 0 9px; border: 1px dashed #d8d5c6; border-radius: 8px; background: #fbfaf6; color: #6b7468; font-size: 11px; }
+.chunk-actions { display: flex; gap: 8px; margin-top: 10px; }
+.chunk-btn { flex: 1; min-height: 32px; border: 1px solid var(--c-primary); border-radius: 8px; background: var(--c-primary); color: #fbfaf6; font-size: 11px; cursor: pointer; transition: opacity .2s; }
+.chunk-btn.ghost { background: transparent; color: var(--c-primary); }
+.chunk-btn:disabled { opacity: .55; cursor: wait; }
+.chunk-status { margin-top: 8px; color: #6b7468; font-size: 10px; line-height: 1.55; }
+.chunk-status.warn { color: #8a5a2b; }
 </style>
 </head>
 <body>
@@ -678,6 +696,30 @@ details.tuning summary,details.trace summary { color:var(--c-primary); }
         </div>
     </div>
 
+    <!-- ============== 切片参数体检（T21）==============
+         数字来自这个库真实的块/节分布（tools/chunk_health.py），不是拍脑袋；
+         改参数只决定"下次重建怎么切"，不会立刻重建——重建要去知识库管理页点。 -->
+    <details class="card chunk-card" id="chunkCard">
+        <summary><span>切片参数体检</span><span class="chunk-hint" id="chunkHint">未检测</span></summary>
+        <p class="chunk-text" id="chunkText">正在读取这个库的块分布……</p>
+        <div class="chunk-facts" id="chunkFacts"></div>
+        <div class="row2">
+            <div>
+                <label for="chunkTarget">单块上限（400–1600 字）</label>
+                <input type="number" id="chunkTarget" min="400" max="1600" step="50" value="800">
+            </div>
+            <div>
+                <label>按这个上限切</label>
+                <div class="chunk-est" id="chunkEst">—</div>
+            </div>
+        </div>
+        <div class="chunk-actions">
+            <button class="chunk-btn" id="chunkSave" type="button">保存</button>
+            <button class="chunk-btn ghost" id="chunkRetry" type="button">重新体检</button>
+        </div>
+        <div class="chunk-status" id="chunkStatus" hidden></div>
+    </details>
+
     <!-- ============== 右栏：结果展示 ============== -->
     <div class="main">
         <!-- 查找步骤摘要：让用户一眼看懂本次检索做了什么 -->
@@ -787,6 +829,124 @@ function syncRagControls() {
 document.getElementById("ragKeyword").addEventListener("change", syncRagControls);
 document.getElementById("ragSemantic").addEventListener("change", syncRagControls);
 syncRagControls();
+
+
+// ---------- 切片参数体检（T21）：推荐值来自库里真实的块/节分布 ----------
+// 传入的 target 只决定"下次重建怎么切"，接口本身不重建索引。
+var chunkPanel = { report: null, timer: null };
+
+function chunkKbId() {
+    var sel = document.getElementById("knowledgeBaseSelect");
+    if (!sel || !sel.value) return "";
+    var opt = sel.selectedOptions[0];
+    return opt && opt.disabled ? "" : sel.value;
+}
+
+function chunkSetStatus(text, warn) {
+    var box = document.getElementById("chunkStatus");
+    box.hidden = !text;
+    box.textContent = text || "";
+    box.className = "chunk-status" + (warn ? " warn" : "");
+}
+
+function chunkEstText(est) {
+    if (!est || !est.blocks) return "—";
+    var minutes = Math.max(1, Math.round((est.seconds || 0) / 60));
+    var text = est.blocks + " 块 · 约 " + minutes + " 分钟";
+    // 估算是照当前索引的分节结构推的，原文改过就会偏差，别让它看起来像个承诺
+    return est.note ? text + "（按当前索引推算）" : text;
+}
+
+function chunkRender(data) {
+    chunkPanel.report = data;
+    var m = data.metrics || {};
+    var rec = data.recommend || {};
+    var cur = data.current || {};
+    var pct = function (v) { return Math.round((v || 0) * 100) + "%"; };
+    document.getElementById("chunkHint").textContent = data.needs_rebuild ? "参数待重建" : "参数与索引一致";
+    document.getElementById("chunkText").textContent = data.text || "";
+    var items = [
+        ["块", m.blocks || 0], ["节", m.sections || 0],
+        ["单块成节", pct(m.single_chunk_ratio)], ["碎片", pct(m.frag_rate)],
+        ["块长 p90", ((m.block_len || {}).p90 || 0) + " 字"],
+        ["推荐上限", (rec.target_chars || 0) + " 字"]
+    ];
+    document.getElementById("chunkFacts").innerHTML = items.map(function (it) {
+        return '<span class="chunk-fact">' + it[0] + ' <b>' + esc(String(it[1])) + '</b></span>';
+    }).join("");
+    document.getElementById("chunkTarget").value = cur.target_chars || rec.target_chars || 800;
+    document.getElementById("chunkEst").textContent = chunkEstText(data.estimate);
+    chunkSetStatus("");
+}
+
+async function chunkLoad() {
+    var kb = chunkKbId();
+    if (!kb) {
+        document.getElementById("chunkHint").textContent = "无可用库";
+        document.getElementById("chunkText").textContent = "先用一个可检索的知识库，才能体检切片参数。";
+        return;
+    }
+    document.getElementById("chunkHint").textContent = "检测中……";
+    try {
+        var resp = await fetch("/api/chunk/advice?kb_id=" + encodeURIComponent(kb));
+        var data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || ("体检失败（HTTP " + resp.status + "）"));
+        chunkRender(data);
+    } catch (err) {
+        document.getElementById("chunkHint").textContent = "不可用";
+        document.getElementById("chunkText").textContent = err.message;
+        chunkSetStatus(err.message, true);
+    }
+}
+
+async function chunkPost(confirm) {
+    var kb = chunkKbId();
+    var target = parseInt(document.getElementById("chunkTarget").value, 10);
+    if (!kb || !target) return null;
+    var resp = await fetch("/api/chunk/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kb_id: kb, target_chars: target, confirm: confirm })
+    });
+    var data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || ("请求失败（HTTP " + resp.status + "）"));
+    return data;
+}
+
+document.getElementById("chunkTarget").addEventListener("input", function () {
+    clearTimeout(chunkPanel.timer);
+    chunkPanel.timer = setTimeout(function () {
+        chunkPost(false).then(function (data) {
+            if (data) {
+                document.getElementById("chunkEst").textContent = chunkEstText(data.estimate);
+                chunkSetStatus(data.rebuild_hint, false);
+            }
+        }).catch(function (err) { chunkSetStatus(err.message, true); });
+    }, 450);
+});
+
+document.getElementById("chunkSave").addEventListener("click", async function () {
+    var btn = document.getElementById("chunkSave");
+    btn.disabled = true;
+    btn.textContent = "保存中 ...";
+    try {
+        var data = await chunkPost(true);
+        if (data) {
+            await chunkLoad();
+            chunkSetStatus(data.rebuild_hint, false);
+            document.getElementById("chunkHint").textContent = data.needs_rebuild ? "参数待重建" : "参数与索引一致";
+        }
+    } catch (err) {
+        chunkSetStatus(err.message, true);
+    } finally {
+        btn.disabled = false;
+        btn.textContent = "保存";
+    }
+});
+
+document.getElementById("chunkRetry").addEventListener("click", chunkLoad);
+document.getElementById("knowledgeBaseSelect").addEventListener("change", chunkLoad);
+chunkLoad();
 
 // ---------- 主流程：执行检索 ----------
 

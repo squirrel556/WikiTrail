@@ -1,0 +1,232 @@
+# -*- coding: utf-8 -*-
+# ============== 模块名称：answerer（作答与引用校验）==============
+# 模块名由来：answer = 回答。把 T9 路由选好的证据，交给回答模型生成带引用的答案。
+#
+# 这一步的位置（SPEC 第 8 节末："候选合并去重 → 只读证据页作答"）：
+#   证据来源 = RAG 原文片段（kb_answer.KBAnswer.ask 的 evidence），
+#             每条带 rel_path / abs_path / start_line / end_line，天然可回链核验。
+#   **枢纽页不进证据池**——它是导航，摘要由 LLM 编的，当证据就是同类项目翻车的地方。
+#
+# 用户 2026-11-21 拍板两处（别改回去）：
+#   1. 证据复用现成 RAG 原文检索，不新建 wiki→原文桥接（链路短、引用天然可反查）。
+#   2. 模型编造引用编号时**标记但不改回答文本**——回答保持模型原话，
+#      另记 invalid_citation 列表（T10 要求比例 < 5%），忠实原貌、便于评测。
+#      这跟旧 kb_agent._compose 的"静默丢弃"不同，是有意为之。
+#
+# 为什么要做引用校验（本项目最大短板，SPEC 第 11 节）：
+#   旧基线引用正确率只有 44.4%，目标 ≥75%。模型常在 answer 里写 [7]，
+#   但证据池只有 5 条——这种"编造出处"必须被检测出来，否则用户会点开一个不存在的来源。
+#   校验分两层：①回答文本里出现的 [n] 是否都在证据编号内；②used_evidence 字段里的编号是否有效。
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+# 引用编号正则：匹配回答文本里的 [数字]，如 [1]、[12]。
+_CITE_RE = re.compile(r"\[(\d+)\]")
+
+# 作答系统提示词：沿用 kb_agent 的动作协议（输出 action=answer 的 JSON、[n] 引用编号）。
+# 这里单独写一份，是因为 answerer 面向的是"已经检索好、只需归纳作答"的场景，
+# 不需要 kb_agent 那套多轮 search 动作。铁律不变：只用证据原文、不引库外知识。
+ANSWER_SYSTEM_PROMPT = """你是一个知识库问答助手。你只会收到一组带编号 [n] 的证据片段（来自用户自己的笔记原文），请只根据这些证据回答问题。
+
+输出一个 JSON 对象（不要输出 JSON 以外的任何文字）：
+{"action":"answer","answer":"基于证据归纳的中文回答","used_evidence":[1,3],"insufficient":false}
+
+规则：
+- answer 中每条结论的末尾标注它依据的证据编号，如 "...。[1][3]"；编号必须来自下面的证据列表；
+- used_evidence 列出你实际引用的编号；
+- 只能使用证据原文里的内容，绝对禁止用常识或库外知识补充、推断；
+- 证据之间有矛盾就并列写出各自说法，不强行合并；
+- 若证据不足以回答，insufficient 设为 true，answer 开头写「知识库未找到足够依据」。"""
+
+
+@dataclass
+class Evidence:
+    """一条原文证据。字段对齐 kb_answer 的 evidence 条目，保证引用可回链。
+
+    n          —— 全局唯一编号（回答里的 [n] 指的就是它）；
+    text       —— 原文片段（拼进提示词的内容）；
+    rel_path   —— 相对笔记库的路径（可点开核验）；
+    abs_path   —— 绝对路径；
+    start_line / end_line —— 行号范围（引用能反查到具体位置）；
+    title / heading_path   —— 标题与标题路径（展示用）。
+    """
+    n: int
+    text: str
+    rel_path: str = ""
+    abs_path: str = ""
+    start_line: int = 0
+    end_line: int = 0
+    title: str = ""
+    heading_path: str = ""
+    score: float = 0.0
+    source: str = ""
+
+
+@dataclass
+class AnswerResult:
+    """作答结果。把所有可核查的东西都显式带出来。
+
+    text            —— 回答原文（保持模型输出，不因越界引用而改写）；
+    used_evidence   —— 文本中实际出现的证据编号（去重排序）；
+    invalid_citation—— 文本里出现、但证据池里不存在的编号（越界/编造）；
+    invalid_field   —— used_evidence 字段里出现、但证据池里不存在的编号；
+    citations       —— 有效引用逐条带出处（文件路径 + 行号，可反查）；
+    insufficient    —— 是否证据不足；
+    invalid_citation_rate —— 越界引用占比（T10 验收指标，理想 < 5%）。
+    """
+    text: str
+    used_evidence: list[int] = field(default_factory=list)
+    invalid_citation: list[int] = field(default_factory=list)
+    invalid_field: list[int] = field(default_factory=list)
+    citations: list[dict] = field(default_factory=list)
+    insufficient: bool = False
+    invalid_citation_rate: float = 0.0
+    error: str = ""
+
+
+def build_evidence(evidence: list[dict]) -> list[Evidence]:
+    """把 kb_answer 的 evidence 字典列表转成 Evidence 对象，并重编号从 1 开始连续。
+
+    为什么重编号：kb_answer 的 n 可能不连续（它按证据资格筛选后跳号），
+    而提示词里的 [n] 必须和证据列表严格一一对应，否则校验无从谈起。
+    """
+    out = []
+    for i, h in enumerate(evidence, start=1):
+        out.append(Evidence(
+            n=i,
+            text=h.get("text") or "",
+            rel_path=h.get("rel_path") or "",
+            abs_path=h.get("abs_path") or "",
+            start_line=int(h.get("start_line") or 0),
+            end_line=int(h.get("end_line") or 0),
+            title=h.get("title") or "",
+            heading_path=h.get("heading_path") or "",
+            score=float(h.get("score") or 0.0),
+            source=h.get("source") or "",
+        ))
+    return out
+
+
+def build_prompt(query: str, evidence: list[Evidence], *, text_limit: int = 600) -> list[dict]:
+    """组装发给回答模型的 messages。每条证据带编号与出处，正文按 text_limit 截断防超长。"""
+    lines = [f"问题：{query}", f"证据（编号全局唯一，均来自笔记原文，共 {len(evidence)} 条）："]
+    for e in evidence:
+        loc = f"（{e.rel_path} 第 {e.start_line}-{e.end_line} 行）" if e.rel_path else ""
+        lines.append(f"[{e.n}] 《{e.title}》{e.heading_path}{loc}\n原文：{e.text[:text_limit]}")
+    lines.append("请输出 action=answer 动作 JSON：证据足够则归纳作答并标注 [n] 引用；"
+                 "不足则 insufficient=true 且 answer 开头写「知识库未找到足够依据」。")
+    return [
+        {"role": "system", "content": ANSWER_SYSTEM_PROMPT},
+        {"role": "user", "content": "\n\n".join(lines)},
+    ]
+
+
+def validate_answer(
+    action: dict,
+    evidence: list[Evidence],
+) -> AnswerResult:
+    """校验模型作答：提取文本引用编号、标记越界、生成可反查的引用列表。
+
+    这是本模块的核心。注意用户拍板：**不改回答文本**——越界编号留在原文里，
+    只是同时记进 invalid_citation，让评测和前端都能看到"模型这里编造了出处"。
+
+    参数 action：模型输出的 action=answer JSON；evidence：证据列表。
+    """
+    text = (action.get("answer") or "").strip()
+    valid_n = {e.n for e in evidence}
+
+    # ① 文本里实际引用的编号（正则提取，去重排序）
+    cited = sorted({int(n) for n in _CITE_RE.findall(text)})
+    invalid_text = [n for n in cited if n not in valid_n]
+    used = [n for n in cited if n in valid_n]
+
+    # ② used_evidence 字段里的编号也校验（模型可能字段填了但文本没写，或填了不存在的号）
+    field_raw = action.get("used_evidence") or []
+    field_nums = []
+    for x in field_raw:
+        try:
+            field_nums.append(int(x))
+        except (TypeError, ValueError):
+            continue
+    invalid_field = [n for n in field_nums if n not in valid_n]
+
+    # ③ 有效引用逐条带出处（可反查到文件 + 行号）
+    by_n = {e.n: e for e in evidence}
+    citations = []
+    for n in used:
+        e = by_n[n]
+        citations.append({
+            "n": n,
+            "title": e.title,
+            "rel_path": e.rel_path,
+            "abs_path": e.abs_path,
+            "heading_path": e.heading_path,
+            "start_line": e.start_line,
+            "end_line": e.end_line,
+            "text": e.text,
+            "score": e.score,
+            "source": e.source,
+        })
+
+    insufficient = bool(action.get("insufficient")) or not used
+    # 越界率：越界编号数 / 全部引用编号数（文本 + 字段），分母为 0 时记 0
+    total_refs = len(set(cited) | set(field_nums))
+    invalid_all = len(set(invalid_text) | set(invalid_field))
+    rate = invalid_all / total_refs if total_refs else 0.0
+
+    return AnswerResult(
+        text=text,
+        used_evidence=used,
+        invalid_citation=invalid_text,
+        invalid_field=invalid_field,
+        citations=citations,
+        insufficient=insufficient,
+        invalid_citation_rate=round(rate, 4),
+    )
+
+
+def answer(
+    query: str,
+    evidence: list[dict],
+    *,
+    llm=None,
+    cfg=None,
+    text_limit: int = 600,
+) -> AnswerResult:
+    """作答主入口：接 RAG 证据 → 调回答模型 → 校验引用。
+
+    参数 llm：可注入的回答函数（签名同 kb_agent.chat_completion），测试时用假函数零成本；
+              None 时现场加载 kb_agent.chat_completion（真调用，花钱，先报费用确认）。
+    参数 cfg：回答模型配置，llm 为 None 时必填（由 kb_agent.load_llm_config() 提供）。
+    参数 text_limit：单条证据拼进提示词的字数上限。
+
+    证据为空时不调模型（省钱），直接返回"未找到足够依据"。
+    """
+    ev = build_evidence(evidence)
+    if not ev:
+        return AnswerResult(text="知识库未找到足够依据：本次检索没有可用原文证据。",
+                            insufficient=True)
+
+    messages = build_prompt(query, ev, text_limit=text_limit)
+    if llm is None:
+        if cfg is None:
+            from kb_agent import load_llm_config
+            cfg = load_llm_config()
+        from kb_agent import chat_completion
+        llm = chat_completion
+
+    try:
+        action = llm(messages, cfg) if cfg is not None else llm(messages, {})
+    except Exception as exc:
+        # 回答模型失败：明确报错，不假装已作答（引用校验无从谈起）
+        return AnswerResult(text=f"回答模型调用失败：{exc}", insufficient=True,
+                            error=str(exc))
+
+    if not isinstance(action, dict) or action.get("action") != "answer":
+        return AnswerResult(text="回答模型未返回 answer 动作", insufficient=True,
+                            error="模型输出不符合 action=answer 协议")
+
+    return validate_answer(action, ev)

@@ -6,9 +6,9 @@
 # 运行方式（在 kb_search 目录下，均为企业库场景的实测命令）：
 #   1) 生成问题集（只读索引库，不调模型）：
 #      python tools\eval_wiki.py --db "data\eval_lib\kb_index.db" --cases data\eval_cases_enterprise.json --gen-cases
-#   2) 只跑候选召回（零 token，秒级回归）：
+#   2) 只重算候选召回（零 token，读第 3 步留下的缓存快照）：
 #      python tools\eval_wiki.py --db "data\eval_lib\kb_index.db" --qdrant "data\eval_lib\qdrant" \
-#          --cases data\eval_cases_enterprise.json --recall-only --no-cache
+#          --cases data\eval_cases_enterprise.json --recall-only
 #   3) 跑完整流程（调用 LingDT 决策模型 + DeepSeek 作答模型，产出报告与指标）：
 #      python tools\eval_wiki.py --db "data\eval_lib\kb_index.db" --qdrant "data\eval_lib\qdrant" \
 #          --cases data\eval_cases_enterprise.json --out data\评测报告.md --metrics-out data\评测指标.json
@@ -369,34 +369,41 @@ def generate_cases(db_path: Path, out_path: Path) -> list:
 
 # ============== 单题评测 ==============
 
-def eval_recall(agent: KBWikiAgent, query: str, gold: list) -> dict:
-    """计算 recall@24：改造后决策模型看到的头 24 个选项里是否覆盖金标准页面。
+def eval_recall(run: dict, gold: list) -> dict:
+    """计算 recall@24：决策模型各轮真正看到的候选里是否覆盖金标准页面。
 
-    名称由来：recall = 召回率，@24 = 前 24 个候选（与 WIKI_BATCH_SIZE 一致）。
-    做法：
-      1. 复现主流程第 2 步的候选构造：目录下钻候选（_parse_directory）+ 锚点候选（_match_anchor_pages）；
-      2. 走模块 4 的 _rank_options 组装 24 个选项（含目录聚合选项，聚合项按其内部页面计入）；
-      3. 统计 gold 中被覆盖的比例（>0 即视为该题召回成功，同时记录覆盖率）。
-    该步骤不需要调用决策模型与作答模型，可在完整的模型评测之外单独快速回归。
+    名称由来：recall = 召回率（候选池里有没有金标准页），@24 = 每轮候选上限
+    （与 WIKI_BATCH_SIZE 一致）；多轮时取各轮候选的并集（决策模型在整次检索中
+    看到过的所有候选），这与「模型有没有机会选到它」的实际语义一致。
+
+    改造说明（2026-11-19，T1C 评测口径校准）：
+      旧实现自己去调 `_parse_directory` + `_match_anchor_pages` + `_rank_options`
+      复现一遍候选构造。复现必然与生产漂移——实测漂在锚点页：评测把空锚点页
+      直接塞进候选，生产代码则明确只收非空锚点页（kb_wiki.py 第 772-775 行），
+      于是 A01 在评测里「Docker 实体页排第 1 位 → 召回命中」，生产里那 13 个候选
+      全是提及 Docker 的原始笔记，Docker 两页一个都没有。
+      现在改为只读生产流程自己记录的 `candidate_snapshot`（kb_wiki.run_events 每轮
+      组装完选项就追加），脚本里不再有任何候选构造逻辑。
+
+    返回：recall_hit / coverage / options / rounds_seen；
+          老缓存没有 candidate_snapshot 时返回 recall_state="无快照"（不计入分母，
+          不当作未命中，避免用缺失数据伪造指标）。
     """
-    entries, _rel, _err = agent._parse_directory(query)
-    anchors = agent._match_anchor_pages(query)
-    cands = [{**a, "anchor_pinned": True} for a in anchors] + list(entries or [])
-    if not cands:
-        return {"recall_hit": False, "coverage": 0.0, "options": 0}
-    _ordered, options = agent._rank_options(query, agent._rank_candidates(query, cands))
+    snapshots = run.get("candidate_snapshot")
+    if not snapshots:
+        return {"recall_hit": None, "coverage": 0.0, "options": 0,
+                "rounds_seen": 0, "recall_state": "无快照"}
     visible = set()
-    for o in options:
-        if o.get("aggregate"):
-            visible.update(m["rel_path"] for m in o["aggregate"]["members"])
-        else:
-            visible.add(o["rel_path"])
-    gold_set = set(gold)
+    for snap in snapshots:
+        visible.update(snap.get("paths") or [])
+    gold_set = set(gold or [])
     covered = len(gold_set & visible)
     return {
         "recall_hit": covered > 0,
         "coverage": (covered / len(gold_set)) if gold_set else 0.0,
-        "options": len(options),
+        "options": len(visible),
+        "rounds_seen": len(snapshots),
+        "recall_state": "有快照",
     }
 
 
@@ -411,7 +418,8 @@ def eval_full(agent: KBWikiAgent, query: str, timeout_note: str = "") -> dict:
       - 决策 token 取 result["decision_api"]["usage"]（kb_wiki 在每轮 LingDT 调用后累加）；
       - 作答 token 取 kb_agent.LAST_LLM_USAGE 快照（chat_completion 每次调用时写入，
         一次问答只有一次作答调用，所以在 run_events 结束后立刻读取就是本题的作答用量）。
-    返回：evidence_paths / citations / elapsed_ms / decision_tokens / answer_tokens / rounds。
+    返回：evidence_paths / citations / elapsed_ms / decision_tokens / answer_tokens / rounds
+          / candidate_snapshot（每轮送给决策模型的候选，recall 的唯一数据来源）。
     """
     # 每次读取前先把作答用量快照清零，避免上一题的残留混进本题
     kb_agent.LAST_LLM_USAGE["input_tokens"] = 0
@@ -438,6 +446,8 @@ def eval_full(agent: KBWikiAgent, query: str, timeout_note: str = "") -> dict:
         "evidence_count": answer.get("evidence_count"),
         "evidence_chars": answer.get("evidence_chars"),
         "rounds": result.get("rounds") or [],
+        # 生产流程记录的候选快照：recall 只读这一份，不再由评测脚本自己复现候选
+        "candidate_snapshot": result.get("candidate_snapshot") or [],
         "stop_reason": result.get("stop_reason"),
         "elapsed_ms": elapsed_ms,
         "decision_tokens": {"input": int(decision_usage.get("input_tokens") or 0),
@@ -519,9 +529,13 @@ def summarize(rows: list) -> dict:
     def agg(items):
         if not items:
             return {}
+        # recall 的样本只统计「有候选快照」的题：旧缓存没有快照，硬算成未命中会伪造退化
+        recall_pool = [r for r in items if r.get("recall_hit") is not None]
         out = {
             "count": len(items),
-            "recall@24": sum(1 for r in items if r.get("recall_hit")) / len(items),
+            "recall_measured": len(recall_pool),
+            "recall@24": ((sum(1 for r in recall_pool if r["recall_hit"]) / len(recall_pool))
+                          if recall_pool else 0.0),
             "decision_hit": sum(1 for r in items if r.get("decision_hit")) / len(items),
             "citation_accuracy": sum(r.get("citation_accuracy", 0) for r in items) / len(items),
             "citation_self_consistent": sum(r.get("citation_self_consistent", 0) for r in items) / len(items),
@@ -606,11 +620,12 @@ def render_report(rows: list, metrics: dict, warns: list, db_label: str, cases_p
               "|---|---|---|---|---|---|---|---|---|---|"]
     for group, m in metrics.items():
         lines.append(
-            f"| {group_label.get(group, group)} | {m['count']} | {m['recall@24']:.1%} | {m['decision_hit']:.1%} | "
+            f"| {group_label.get(group, group)} | {m['count']} | {m['recall@24']:.1%}"
+            f"（n={m.get('recall_measured', m['count'])}） | {m['decision_hit']:.1%} | "
             f"{m['citation_accuracy']:.1%} | {m['citation_self_consistent']:.1%} | "
             f"{m['elapsed_ms_mean']:.0f} | {m['elapsed_ms_median']:.0f} | "
             f"{m['decision_tokens']} | {m['answer_tokens']} |")
-    lines += ["", "口径说明：recall@24 = 决策模型看到的头 24 个选项里是否覆盖金标准页面；",
+    lines += ["", "口径说明：recall@24 = 决策模型在本次检索各轮真正看到的候选（每轮上限 24）",
               "决策后命中率 = 实际读取到的正文证据页里是否包含金标准页面；",
               "引用正确率 = 引用条目落在金标准页内的比例（金标准只标关键页，未标中的记为未验证，不判错）；",
               "引用自洽率 = 引用页确实在本次读过的证据页里（防编造出处）；token 为本题合计值。", ""]
@@ -622,7 +637,8 @@ def render_report(rows: list, metrics: dict, warns: list, db_label: str, cases_p
         lines.append(
             f"| {r.get('id')}{'（必过）' if r.get('must_pass') else ''} | {group_label.get(r.get('type'), r.get('type'))} | {q[:46]} | "
             f"{len(r.get('gold') or [])} | "
-            f"{'是' if r.get('recall_hit') else '否'} | {'是' if r.get('decision_hit') else '否'} | "
+            f"{'是' if r.get('recall_hit') else ('—' if r.get('recall_hit') is None else '否')} | "
+            f"{'是' if r.get('decision_hit') else '否'} | "
             f"{r.get('evidence_coverage', 0):.1%} | {r.get('citation_total', 0)} | "
             f"{r.get('citation_accuracy', 0):.1%} | {r.get('elapsed_ms', 0):.0f} | "
             f"{(r.get('stop_reason') or r.get('error') or '')[:30].replace('|', '／')} |")
@@ -639,7 +655,8 @@ def main():
       --qdrant  向量目录（企业库为 knowledge_bases/<id>/qdrant；不传则用 kb_config 默认值）
       --cases   用例 JSON 路径（--gen-cases 时作为输出路径）
       --gen-cases 只从库里自动生成复杂问题集，不跑评测
-      --recall-only 只跑 recall@24（不调用任何模型，零 token、秒级完成）
+      --recall-only 只重算 recall@24：读 data/eval_runs 里已有完整流程缓存的候选快照，
+                    不调用任何模型、零 token；缺缓存会明确报错（不再自己造候选）
       --limit   只跑前 N 题（烟测用）
       --out     报告输出路径（默认 data/评测报告.md）
       --metrics-out 指标 JSON 输出路径（默认 data/评测指标.json，供下次 --baseline 对比）
@@ -684,16 +701,19 @@ def main():
             run = None
             if not args.no_cache and cache_file.is_file():
                 run = json.loads(cache_file.read_text(encoding="utf-8"))
-            recall = eval_recall(agent, case["query"], case.get("gold") or [])
             if run is None:
                 if args.recall_only:
-                    run = {"elapsed_ms": 0, "evidence_paths": [],
-                           "citations": [], "decision_tokens": {}, "answer_tokens": {}}
-                else:
-                    run = eval_full(agent, case["query"])
-                    run_dir.mkdir(parents=True, exist_ok=True)
-                    cache_file.write_text(json.dumps(run, ensure_ascii=False, indent=2),
-                                          encoding="utf-8")
+                    # --recall-only 不再自己造候选（那正是口径漂移的根源），改为只读已有
+                    # 完整流程缓存里的候选快照：缺缓存就明确报错，不静默给出假数字。
+                    raise SystemExit(
+                        f"--recall-only 需要完整流程缓存，但 {cache_file} 不存在。\n"
+                        f"先去掉 --recall-only 跑一次完整评测（结果会写入 data/eval_runs/），"
+                        f"之后即可零 token 复算 recall。")
+                run = eval_full(agent, case["query"])
+                run_dir.mkdir(parents=True, exist_ok=True)
+                cache_file.write_text(json.dumps(run, ensure_ascii=False, indent=2),
+                                      encoding="utf-8")
+            recall = eval_recall(run, case.get("gold") or [])
             row = {**case, **recall, **judge(case, run), **judge_disambig(case, run),
                    "elapsed_ms": run.get("elapsed_ms", 0),
                    "decision_tokens": run.get("decision_tokens") or {},
@@ -701,7 +721,9 @@ def main():
                    "stop_reason": run.get("stop_reason"),
                    "error": run.get("error")}
             rows.append(row)
-            print(f"[{row['id']}/{row['type']}] recall@24={'是' if row['recall_hit'] else '否'} "
+            _recall_txt = ("—" if row["recall_hit"] is None
+                           else ("是" if row["recall_hit"] else "否"))
+            print(f"[{row['id']}/{row['type']}] recall@24={_recall_txt} "
                   f"决策后命中={'是' if row['decision_hit'] else '否'} "
                   f"耗时={row['elapsed_ms']:.0f}ms 引用={row['citation_total']}")
     finally:

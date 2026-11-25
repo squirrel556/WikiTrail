@@ -1,0 +1,186 @@
+# -*- coding: utf-8 -*-
+"""navigator 的契约测试：FakeProvider 三剧本（起始确认 → 每跳决策 → 停步/降级）。
+
+测试只验证导航状态机的程序行为：页是否被读、预算是否被尊重、停步原因
+是否如实。不测模型智能（那是评测集的事），也不真调模型（FakeProvider）。
+"""
+import sqlite3
+
+import pytest
+
+from kb_core.decision.provider import MULTI_CHOICE, NOUL
+from kb_retrieval.navigator import navigate
+from kb_retrieval.retriever import PageRef
+
+
+# ---------- 测试夹具 ----------
+
+def make_db(tmp_path):
+    """建一个最小 pages 表，字段与 kb_ingest.index_table 一致。"""
+    db = tmp_path / "nav_test.db"
+    conn = sqlite3.connect(db)
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        "CREATE TABLE pages ("
+        "canonical TEXT PRIMARY KEY, page_path TEXT, page_type TEXT,"
+        "aliases TEXT, definition TEXT, links TEXT, sources TEXT)"
+    )
+    pages = [
+        ("注意力机制", "概念/注意力机制.md", "concept", "[]",
+         "对序列各位置加权聚合的机制", '["RAG"]', '[]'),
+        ("RAG", "概念/RAG.md", "concept", "[]",
+         "检索增强生成", '["注意力机制", "向量检索"]', '[{"rel_path": "notes/a.md", "start_line": 1, "end_line": 9}]'),
+        ("向量检索", "概念/向量检索.md", "concept", "[]",
+         "把文本变成向量后按距离找近邻", '[]', '[]'),
+    ]
+    conn.executemany("INSERT INTO pages VALUES (?,?,?,?,?,?,?)", pages)
+    conn.commit()
+    conn.close()
+    return str(db)
+
+
+class FakeProvider:
+    """按剧本回放决策答案。每次 decide 弹出剧本里的下一幕。"""
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.calls = []
+
+    def decide(self, state, questions, edges):
+        self.calls.append({"state": state, "questions": questions, "edges": edges})
+        return self.script.pop(0)
+
+
+def fake_retrieve(query):
+    """固定返回两个候选，模拟粗筛。"""
+    return [
+        PageRef(canonical="注意力机制", page_path="概念/注意力机制.md",
+                page_type="concept", score=0.9, via="index"),
+        PageRef(canonical="RAG", page_path="概念/RAG.md",
+                page_type="concept", score=0.7, via="vector"),
+    ]
+
+
+# ---------- 剧本一：第一跳证据就够 ----------
+
+def test_enough_after_first_hop(tmp_path):
+    provider = FakeProvider([
+        # 起始页选择
+        {"answers": {"start_pages": {"choices": ["p0"], "probabilities": {"p0": 0.9}}},
+         "usage": {"input_tokens": 10, "output_tokens": 5}},
+        # 第一跳：Q1 足够
+        {"answers": {"q1": {"probability": 0.9}, "q2": {"probability": 0.5},
+                     "q3": {"choices": [], "probabilities": {}}},
+         "usage": {"input_tokens": 20, "output_tokens": 8}},
+    ])
+    state = navigate("注意力机制是什么", provider=provider,
+                     retriever=fake_retrieve, db_path=make_db(tmp_path))
+    assert state.stop_reason == "证据足够"
+    assert state.degraded is False
+    assert "注意力机制" in state.visited
+    assert len(provider.calls) == 2  # 起始确认 + 一跳
+    assert state.usage["input_tokens"] == 30  # 累加
+
+
+# ---------- 剧本二：跳一跳后收敛 ----------
+
+def test_converge_after_second_hop(tmp_path):
+    provider = FakeProvider([
+        {"answers": {"start_pages": {"choices": ["p0"]}},
+         "usage": {"input_tokens": 10, "output_tokens": 5}},
+        # 第一跳：不够，值得跳；q3 的候选 = 起始页出链（只有 RAG）→ p0
+        {"answers": {"q1": {"probability": 0.2}, "q2": {"probability": 0.8},
+                     "q3": {"choices": ["p0"], "probabilities": {"p0": 0.8}}},
+         "usage": {"input_tokens": 20, "output_tokens": 8}},
+        # 第二跳：够了
+        {"answers": {"q1": {"probability": 0.9}, "q2": {"probability": 0.1}},
+         "usage": {"input_tokens": 15, "output_tokens": 6}},
+    ])
+    state = navigate("RAG 的原理", provider=provider,
+                     retriever=fake_retrieve, db_path=make_db(tmp_path))
+    assert state.stop_reason == "证据足够"
+    assert "RAG" in state.visited
+    assert state.hops[0].read_pages == ["RAG"]
+    assert len(state.hops) == 2
+
+
+# ---------- 剧本三：跳完仍不足 → 降级 ----------
+
+def test_degrade_when_insufficient(tmp_path):
+    provider = FakeProvider([
+        {"answers": {"start_pages": {"choices": ["p0"]}}, "usage": {}},
+        {"answers": {"q1": {"probability": 0.1}, "q2": {"probability": 0.8},
+                     "q3": {"choices": ["p0"]}}, "usage": {}},
+        {"answers": {"q1": {"probability": 0.2}, "q2": {"probability": 0.7},
+                     "q3": {"choices": ["p0"]}}, "usage": {}},
+        {"answers": {"q1": {"probability": 0.15}, "q2": {"probability": 0.6},
+                     "q3": {"choices": []}}, "usage": {}},
+    ])
+    state = navigate("库里没有的问题", provider=provider,
+                     retriever=fake_retrieve, db_path=make_db(tmp_path),
+                     max_hops=3)
+    assert state.degraded is True
+    assert state.stop_reason == "多跳后证据仍不足"
+    assert "向量检索" in state.visited  # 第三跳也读了
+
+
+# ---------- 剧本四：起始选不出 → 直接降级 ----------
+
+def test_no_start_page(tmp_path):
+    provider = FakeProvider([
+        {"answers": {"start_pages": {"choices": []}}, "usage": {}},
+    ])
+    state = navigate("随便问", provider=provider,
+                     retriever=fake_retrieve, db_path=make_db(tmp_path))
+    assert state.stop_reason == "起始页无法确定"
+    assert state.degraded is True
+    assert state.hops == []
+
+
+# ---------- 剧本五：已访问页绝不进下一跳候选池 ----------
+
+def test_visited_never_reselected(tmp_path):
+    provider = FakeProvider([
+        {"answers": {"start_pages": {"choices": ["p0"]}}, "usage": {}},
+        # q3 候选池只含 RAG（注意力机制已访问，收集阶段就被过滤）
+        {"answers": {"q1": {"probability": 0.3}, "q2": {"probability": 0.9},
+                     "q3": {"choices": ["p0"]}}, "usage": {}},
+        {"answers": {"q1": {"probability": 0.95}, "q2": {"probability": 0.1}},
+         "usage": {}},
+    ])
+    state = navigate("测试", provider=provider,
+                     retriever=fake_retrieve, db_path=make_db(tmp_path))
+    assert set(state.visited) == {"注意力机制", "RAG"}
+    # 第二跳的候选里没有已访问页：q3 只给了 RAG（p0），选它之后无新候选
+    assert state.hops[0].read_pages == ["RAG"]
+
+
+# ---------- 剧本六：decide 抛异常 → 降级退出 ----------
+
+class ExplodingProvider(FakeProvider):
+    def decide(self, state, questions, edges):
+        raise RuntimeError("决策服务超时")
+
+
+def test_provider_exception_degrades(tmp_path):
+    # 起始页 decide 抛异常 → 走「起始页无法确定」降级（起始阶段就失败）。
+    state = navigate("测试", provider=ExplodingProvider([]),
+                     retriever=fake_retrieve, db_path=make_db(tmp_path))
+    assert state.degraded is True
+    assert state.stop_reason in ("决策异常：决策服务超时", "起始页无法确定")
+
+
+# ---------- 证据红线：evidence 里不出现 definition 正文 ----------
+
+def test_evidence_never_contains_definition(tmp_path):
+    provider = FakeProvider([
+        {"answers": {"start_pages": {"choices": ["p0"]}}, "usage": {}},
+        {"answers": {"q1": {"probability": 0.99}, "q2": {"probability": 0.1}},
+         "usage": {}},
+    ])
+    state = navigate("注意力机制是什么", provider=provider,
+                     retriever=fake_retrieve, db_path=make_db(tmp_path))
+    for ev in state.evidence:
+        assert "加权聚合" not in (ev.get("text") or "")
+        assert ev.get("rel_path")
+        assert "start_line" in ev and "end_line" in ev

@@ -25,8 +25,10 @@ import re
 import urllib.request
 from pathlib import Path
 
-from kb_answer import KBAnswer
-from kb_config import resolve_setting
+from kb_config import EVIDENCE_TEXT_LIMIT, resolve_setting  # noqa: F401（kb_wiki 从这里取）
+from kb_query import KBSearch
+from kb_search import Channel, fuse
+from kb_search.fuse import SOURCE_DECAY
 
 # ============== 大模型配置 ==============
 
@@ -35,9 +37,6 @@ MAX_ROUNDS_DEFAULT = 5
 
 # EVIDENCE_PER_ROUND：每轮检索最多吸收进证据池的片段条数（太多会撑爆提示词上下文）。
 EVIDENCE_PER_ROUND = 5
-
-# EVIDENCE_TEXT_LIMIT：每条证据写进提示词的原文截断字数（完整原文在 SQLite/索引中，可回链）。
-EVIDENCE_TEXT_LIMIT = 500
 
 # LLM_MAX_TOKENS / LLM_TEMPERATURE：对话补全参数。
 # max_tokens 限制造成回答长度上限；temperature 取 0.3 偏低值，让模型决策更稳定、少发散。
@@ -94,20 +93,31 @@ def load_llm_config() -> dict:
 LAST_LLM_USAGE = {"input_tokens": 0, "output_tokens": 0}
 
 
-def chat_completion(messages: list, cfg: dict) -> dict:
+def chat_completion(
+    messages: list,
+    cfg: dict,
+    *,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+) -> dict:
     """调用 DeepSeek chat/completions 接口（OpenAI 兼容协议），返回模型解析出的 JSON 动作。
 
     参数 messages：对话消息列表（[{"role":"system"/"user"/"assistant","content":"..."}]）；
-    参数 cfg：load_llm_config 的返回值。
+    参数 cfg：load_llm_config 的返回值；
+    参数 temperature / max_tokens：可选覆盖，不传就用全局常量。
     返回：模型输出的 JSON 动作字典（{"action": ...}）。
     实现：urllib.request（Python 标准库 HTTP 客户端）发 POST，不引入额外第三方依赖。
+
+    为什么留这两个可选参数：检索问答要的是稳定短输出（2000 token 够），
+    而 T4 精筛一次判 20 个词、返回的 JSON 能到 3000 token 以上，
+    用同一个常量会把输出截断成半截 JSON。
     """
     url = cfg["base_url"].rstrip("/") + "/chat/completions"
     payload = {
         "model": cfg["model"],
         "messages": messages,
-        "temperature": LLM_TEMPERATURE,
-        "max_tokens": LLM_MAX_TOKENS,
+        "temperature": LLM_TEMPERATURE if temperature is None else temperature,
+        "max_tokens": LLM_MAX_TOKENS if max_tokens is None else max_tokens,
         # response_format=json_object：接口的 JSON 输出模式，强制输出合法 JSON（动作协议要求）
         "response_format": {"type": "json_object"},
     }
@@ -132,22 +142,24 @@ def chat_completion(messages: list, cfg: dict) -> dict:
     return json.loads(content)
 
 
-# ============== LingDT 决策模型配置（蚂蚁数科 DTMaaS 平台）==============
+# ============== 决策模型配置（实现在 kb_core，这里只留薄转发）==============
+# 2026-11-19 变更：决策服务的地址 / 模型名 / 密钥原先写在本文件的常量区，其中地址是一个
+# 厂商域名硬编码——后果是别人 clone 下来不改源码就跑不起来，也违背「key 与协议分离」。
+# 现在全部迁到 kb_core：
+#   - 配置读取：kb_core/config.py（优先级 环境变量 KB_DT_* > kb_settings.json 的 dt_* >
+#     旧 Electron 设置 > 无默认；决策服务刻意不给默认地址，因为它随部署而异）
+#   - 协议实现：kb_core/decision/systemone.py（云端服务与本地自托管共用同一份代码，
+#     差异只在构造参数 base_url / model）
+#   - 无决策 key 时自动降级：kb_core/decision/openai_compat.py（用回答模型勉强做决策）
+# 本文件保留 load_dt_config / lingdt_decide 两个函数名，是为了不改 kb_wiki.py 的既有调用点；
+# 新代码请直接用 kb_core.config.build_provider()，不要在这里加东西。
+#
+# 注意：模型版本对决策质量影响很大（实测见 docs/BASELINE.md：1.0 系列命中率只有 54.1%，
+# 1.1 系列 86.5%），所以模型名必须显式配置在 kb_settings.json / 环境变量里，
+# 不再有代码内默认值——默认值最容易在平台悄悄下线模型后变成「静默降级」。
 
-# DT_BASE_URL：蚂蚁数科大模型服务平台（DTMaaS，即百灵平台）的 API 地址。
-# 名称由来：DT = Decision Technology（决策技术），MaaS = Model as a Service（模型即服务）。
-DT_BASE_URL = "https://maas-api.antdigital.com"
-
-# DT_ENDPOINT_PATH：决策接口路径。systemone 可理解为「一次系统级整体决策」
-# ——把一组相关问题（含依赖关系）一次性提交，接口按层（DAG）自动编排执行并统一返回。
-DT_ENDPOINT_PATH = "/v1/systemone"
-
-# DT_MODEL：LingDT-Decision-1.0 决策模型版本（Ling 是蚂蚁百灵大模型系列名，DT = Decision 决策）。
-# 选定 27B 版（用户拍板）：结构化决策准确率最高；相比通用大模型 Token 消耗降低 90% 以上。
-DT_MODEL = "lingdt-decision-1.0-27b"
-
-# DT_TIMEOUT：决策接口超时秒数。决策模型不做文本生成、响应比大模型快约 10 倍，超时设短。
-DT_TIMEOUT = 30
+from kb_core.config import dt_config as _dt_config
+from kb_core.decision.systemone import SystemOneProvider
 
 # DT_ENOUGH_THRESHOLD：「证据足够」判定阈值。
 # enough 问题用 noul 题型（返回 0~1 概率，noul 即该题型名称：输出概率值的判断题），
@@ -170,53 +182,40 @@ CANDIDATE_TERM_LIMIT = 8
 
 
 def load_dt_config() -> dict:
-    """读取 LingDT 决策模型配置：环境变量 KB_DT_API_KEY / KB_DT_BASE_URL / KB_DT_MODEL，
-    其次 kb_settings.json 的 dt_api_key / dt_base_url / dt_model。"""
-    api_key = resolve_setting("KB_DT_API_KEY", "dt_api_key", "dtApiKey")
-    if not api_key:
-        raise RuntimeError("未配置决策模型密钥：请设置环境变量 KB_DT_API_KEY，或在 kb_settings.json 填写 dt_api_key")
-    return {
-        "api_key": api_key,
-        "base_url": resolve_setting("KB_DT_BASE_URL", "dt_base_url", "dtBaseUrl", DT_BASE_URL),
-        "model": resolve_setting("KB_DT_MODEL", "dt_model", "dtModel", DT_MODEL),
-    }
+    """读取决策服务配置（薄转发，真实实现在 kb_core.config.dt_config）。
+
+    返回值形状保持不变（api_key / base_url / model / timeout），因为 kb_wiki.py 里有
+    三处调用直接读 cfg["model"] 做展示与记录。改形状会连带动到检索流程，不值得。
+    缺任何一项都直接报错，而不是带着半套配置发请求——403/404 排查成本远高于这里报错。
+    """
+    cfg = _dt_config()
+    missing = [name for name in ("api_key", "base_url", "model") if not cfg.get(name)]
+    if missing:
+        raise RuntimeError(
+            "未配置决策服务：" + "、".join(missing) + " 为空。"
+            "请设置环境变量 KB_DT_API_KEY / KB_DT_BASE_URL / KB_DT_MODEL，"
+            "或在 kb_settings.json 填写 dt_api_key / dt_base_url / dt_model"
+            "（决策服务的地址与模型名没有内置默认值，必须由你填写）"
+        )
+    return cfg
 
 
 def lingdt_decide(state: dict, questions: dict, edges: dict, cfg: dict) -> dict:
-    """调用 LingDT 决策模型的 systemone 接口，一次完成整组结构化决策。
+    """调用决策服务完成一组结构化决策（薄转发，真实实现在 kb_core/decision/systemone.py）。
 
-    参数 state：场景事实字典（任意键值，如 situation=用户问题、轮次、证据摘要），
-                决策模型以它为判断依据；
-    参数 questions：决策问题组 {问题id: {"type": 题型, "instructions": 题面, "criteria": 选项集}}。
-                题型三种：choice（从 criteria 的 key 里选一个）/ score（在 criteria 量表上打分）/
-                noul（输出 0~1 概率的判断题，criteria 给出 true/false 两侧的文字标准）；
-    参数 edges：DAG 依赖 {下游问题id: {"depends": [上游问题id]}}——
-                上游答案会自动注入下游问题的判断依据，接口按依赖分层执行；无依赖传空 dict（全部并行一层完成）；
-    参数 cfg：load_dt_config 的返回值。
-    返回：接口响应字典，answers 为全部答案平铺，layers 为逐层执行证据（延迟/请求原文），usage 为 token 统计。
-    实现：urllib.request 发 POST（与 chat_completion 一致的标准库方案，不引第三方依赖）。
+    保留这个函数名的原因：kb_wiki.py 里有两处调用（选页、目录下钻）与这里一处（选检索方向），
+    三处共用同一份实现正是这次重构的目的；改函数名会让 diff 变大而收益为零。
+
+    参数 state / questions / edges / cfg 的含义见 kb_core/decision/provider.py 的接口文档。
+    返回：{"answers", "usage", "layers"}，其中 answers 会被 kb_wiki.validate_dt_answers 再校验一遍。
     """
-    payload = {
-        "model": cfg["model"],
-        "state": state,
-        "questions": questions,
-        "options": {"dag": {"edges": edges}},
-    }
-    req = urllib.request.Request(
-        cfg["base_url"].rstrip("/") + DT_ENDPOINT_PATH,
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {cfg['api_key']}",   # Bearer 令牌鉴权头（与 OpenAI 兼容接口同规格）
-        },
-        method="POST",
+    provider = SystemOneProvider(
+        base_url=cfg["base_url"],
+        api_key=cfg["api_key"],
+        model=cfg["model"],
+        timeout=cfg.get("timeout", 30),
     )
-    with urllib.request.urlopen(req, timeout=DT_TIMEOUT) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    # errorCode：接口业务错误码，0 表示成功（HTTP 200 也可能带业务错误）
-    if data.get("errorCode", 0) != 0:
-        raise RuntimeError(f"LingDT 决策接口返回业务错误（errorCode={data.get('errorCode')}）：{data}")
-    return data
+    return provider.decide(state, questions, edges)
 
 
 # ============== 智能体主类 ==============
@@ -229,10 +228,12 @@ class KBAgent:
     检索、打分、去重交给 KBAnswer；「搜什么、何时停、怎么答」交给大模型决策。
     """
 
-    def __init__(self, engine: KBAnswer):
-        # engine：KBAnswer 混合检索引擎单例（含全文检索器 searcher 与向量检索器 vector，
-        # 复用其 _fuse 融合排序，保证与智能问答同一套打分口径）
+    def __init__(self, engine):
+        # engine 只提供向量检索器（KBVectorStore）；全文检索与融合由本模块自己持有，
+        # 不再向 RAG 编排器（kb_answer）借 searcher / _fuse —— 两条线互不依赖。
         self.engine = engine
+        self.db_path = Path(engine.db_path)
+        self.searcher = KBSearch(self.db_path)
 
     # ============== 多轮检索循环 ==============
 
@@ -404,7 +405,7 @@ class KBAgent:
         返回：{检索词: 来源说明}，按上述优先级去重后截取前 CANDIDATE_TERM_LIMIT 个。
         """
         terms = {}
-        q = self.engine.searcher.parse_query(query)
+        q = self.searcher.parse_query(query)
         for kw in q["keywords"]:
             terms.setdefault(kw, "来自问题关键词")
         for h in evidence:
@@ -515,10 +516,10 @@ class KBAgent:
         已进证据池的片段（evidence_keys 中已有）跳过，保证全局去重。
         参数 search_query：本轮检索词；evidence_keys：全局去重键集合（会被本函数读取，不修改）。
         """
-        q = self.engine.searcher.parse_query(search_query)
-        text_result = self.engine.searcher.search(search_query, limit=8, hops=2)
+        q = self.searcher.parse_query(search_query)
+        text_result = self.searcher.search(search_query, limit=8, hops=2)
         vec_hits = self.engine.vector.search(search_query, limit=8)
-        fused = self.engine._fuse(q, text_result, vec_hits)
+        fused = self._fuse_legacy(q, text_result, vec_hits)
         out = []
         for h in fused:
             if not h["is_evidence"]:
@@ -531,6 +532,30 @@ class KBAgent:
             if len(out) >= EVIDENCE_PER_ROUND:
                 break
         return out
+
+    def _fuse_legacy(self, q: dict, text_result: dict, vec_hits: list) -> list:
+        """把旧三路检索结果（全文 / 节点扩展 / 双链扩展 + 向量）翻译成 kb_search 通用通道后融合。
+
+        参数 q：KBSearch.parse_query 的返回值；text_result：{direct_hits, node_hits,
+        link_expansions}；vec_hits：向量命中列表。拓展通道按双链衰减系数（SOURCE_DECAY）降权，
+        与 Wiki 线的融合口径一致，算法仍只有 kb_search.fuse 一份。
+        """
+        decay_link = SOURCE_DECAY["双链扩展"]
+        channels = [Channel("全文", text_result.get("direct_hits") or [])]
+        node_hits = text_result.get("node_hits") or []
+        if node_hits:
+            channels.append(Channel(
+                "节点扩展",
+                [hit for node in node_hits for hit in node.get("expand_hits") or []],
+                source="双链扩展",
+                decay=decay_link,
+            ))
+        expansions = text_result.get("link_expansions") or []
+        if expansions:
+            channels.append(Channel(
+                "双链扩展", expansions, source="双链扩展", decay=decay_link))
+        channels.append(Channel("向量语义", vec_hits or [], match_type="语义", vector=True))
+        return fuse(q, channels)
 
     @staticmethod
     def _format_tool_result(round_no: int, new_items: list, total: int) -> str:

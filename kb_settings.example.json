@@ -12,5 +12,7 @@
   "llm_model": "deepseek-flash",
   "dt_api_key": "",
   "dt_base_url": "",
-  "dt_model": ""
+  "dt_model": "",
+  "dt_fallback_models": "",
+  "user_dict_paths": []
 }

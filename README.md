@@ -46,9 +46,51 @@ cp kb_search/kb_settings.example.json kb_search/kb_settings.json
 | excluded_dir_paths | 无 | 相对 vault 根目录、用 `/` 分隔的排除目录列表 |
 | note_type_rules | 无 | `[[路径前缀, 类型]]` 列表，类型为 知识页/概念/实体/目录；不配置时按目录名（概念、concepts、实体、entities、知识页）和文件名（目录、index、home、moc）自动推断 |
 | llm_api_key / llm_base_url / llm_model | KB_LLM_API_KEY / KB_LLM_BASE_URL / KB_LLM_MODEL | 回答模型，OpenAI 兼容接口，默认 DeepSeek |
-| dt_api_key / dt_base_url / dt_model | KB_DT_API_KEY / KB_DT_BASE_URL / KB_DT_MODEL | LLM Wiki 选页用的 LingDT 决策模型（蚂蚁数科 DTMaaS） |
+| dt_api_key / dt_base_url / dt_model | KB_DT_API_KEY / KB_DT_BASE_URL / KB_DT_MODEL | 决策模型（走 `/v1/systemone` 协议，地址与模型名**没有内置默认值，必须自己填**） |
+| user_dict_paths | 无 | 自备的分词词典（文件或目录），见下节「分词与词典」 |
 
 另可用环境变量 `KB_SETTINGS` 指定设置文件路径。
+
+### 分词与词典
+
+建库第一步是把笔记切成"候选名称"。这一步用 **jieba**，理由只有一条要紧的：
+
+> 检索侧（`kb_indexer` / `kb_query`）本来就用 jieba 分词。建库和检索必须用同一套切法，
+> 否则同一个概念在两边切得不一样，检索会直接失效。换分词器等于两边一起换。
+
+其余是顺带的好处：纯 Python、无模型权重、启动 <1 秒、CPU 即可。
+
+代价是**领域词必须靠词典**。jieba 默认词典不认识「微服务」（切成「微 + 服务」），
+也会把「告警」标成动词。所以仓库带了一份种子词典 `kb_ingest/dict/domain_terms.txt`
+（约 100 条通用技术/企业术语）。
+
+你自己的笔记如果不是技术领域，内置词典基本用不上，这时要么改这份文件，要么在
+`kb_settings.json` 里指自己的词典（**推荐后者**，别人的行业词不该进这个仓库）：
+
+```json
+{ "user_dict_paths": ["D:/MyDict/medical_terms.txt", "D:/MyDict/law_terms.txt"] }
+```
+
+词典格式就是 jieba 用户词典：每行「词语 词频 词性」，例如 `靶向治疗 20000 n`。
+词频给 20000 是为了压过默认词典的竞争切法；词性写 `n`（名词）——**枢纽页只收名称**，
+动词（改造、接入、采用）不进候选。
+
+### 关于两个 key（clone 下来必读）
+
+项目用到两类模型，**两类 key 不是一回事**：
+
+| | 用什么 | 不配会怎样 |
+| --- | --- | --- |
+| 回答模型 | 任意 OpenAI 兼容接口（默认 DeepSeek `deepseek-flash`） | 不能作答，核心功能不可用 |
+| 决策模型 | 任意实现了 `/v1/systemone` 的服务（云端或本地自托管） | **不会报错**：自动降级成「让回答模型勉强做决策」，慢、贵、指标明显变差 |
+
+决策模型这块的约定是「key 与协议分开」：
+
+- `dt_base_url` 和 `dt_model` **代码里没有默认值**。写死过一次，结果是别人 clone 后跑不起来、平台悄悄下线模型时静默降级。
+- 换服务只改配置，不改代码。同一个客户端，`base_url` 指向云端还是 `http://127.0.0.1:8000` 都行。
+- 判断有没有真的用上决策模型：看返回里的 `decision_tokens`，为 0 就是降级了。
+
+只想先跑起来的话，只配 `llm_api_key` 也能启动，但别拿那个状态去对比效果。
 
 ## 笔记类型
 

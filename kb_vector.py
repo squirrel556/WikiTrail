@@ -22,6 +22,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
+import numpy as np
 from fastembed import TextEmbedding
 from qdrant_client import QdrantClient
 from qdrant_client.models import (
@@ -38,6 +39,7 @@ from kb_config import (
     DB_PATH,
     EMBED_MODEL_NAME,
     EMBED_QUERY_PREFIX,
+    MODEL_CACHE_DIR,
     QDRANT_COLLECTION,
     QDRANT_PATH,
 )
@@ -45,6 +47,35 @@ from kb_config import (
 # EMBED_BATCH_SIZE：调用 embedding 模型时每批转换的文本条数。
 # 批量推理比逐条推理快；本库片段总量很小，64 是兼顾速度与内存的保守值。
 EMBED_BATCH_SIZE = 64
+
+
+# ============== 共用向量化入口 ==============
+# 为什么抽成模块级函数（而不是留在 KBVectorStore 里）：
+#   检索侧只需要"把文本变成向量"，不该为了这件事去构造 KBVectorStore——
+#   它一构造就会创建 Qdrant 客户端和磁盘目录，而实体向量匹配根本用不到向量库。
+#   抽出来之后两个调用方**共用同一份模型实例**，向量空间一致；
+#   模型若不同，余弦相似度就没有意义了（这条是硬要求）。
+_EMBED_MODEL = None
+
+
+def embed_texts(texts: list) -> list:
+    """把一批文本转成向量列表（本地 ONNX 推理，不调用任何外部 API）。
+
+    参数 texts：字符串列表（片段原文、查询句、实体名都可以）；
+    返回：与输入等长的向量列表（每个是独立的 numpy 数组）。
+
+    为什么每个向量要 copy（实测踩到的坑，很隐蔽）：
+      fastembed 的 embed() 返回的 ndarray 会**复用同一块内存**，
+      直接 list(...) 拿到的是同一数组的多个引用。结果所有文本的向量全都一样，
+      余弦相似度清一色 1.00——看起来"每个都匹配"，实际是全都指向最后一条。
+      当时查了半小时才发现不是模型坏了，是引用问题。
+    """
+    global _EMBED_MODEL
+    if _EMBED_MODEL is None:
+        # cache_dir 显式指向项目内目录，避免默认落到系统临时目录被清理后重新下载
+        _EMBED_MODEL = TextEmbedding(model_name=EMBED_MODEL_NAME, cache_dir=str(MODEL_CACHE_DIR))
+    return [np.array(v, dtype=np.float32, copy=True)
+            for v in _EMBED_MODEL.embed(texts, batch_size=EMBED_BATCH_SIZE)]
 
 
 class KBVectorStore:
@@ -95,9 +126,10 @@ class KBVectorStore:
         在本地 CPU 上跑 ONNX 推理，不调用任何外部 API。
         """
         if self.model is None:
-            # TextEmbedding 使用本地 ONNX 模型；首次需要语义能力时才加载。
-            self.model = TextEmbedding(model_name=EMBED_MODEL_NAME)
-        return list(self.model.embed(texts, batch_size=EMBED_BATCH_SIZE))
+            # 通过模块级入口加载：检索侧和索引侧共用同一份模型实例，
+            # 避免各建一个（内存翻倍，且可能用到不同模型导致向量不可比）。
+            self.model = True
+        return embed_texts(texts)
 
     def _log_errors(self, errors: list):
         """把失败文件追加写入向量日志（不中断整体流程，事后可人工排查）。
@@ -172,6 +204,31 @@ class KBVectorStore:
                 vectors_config=VectorParams(size=dim, distance=Distance.COSINE),
             )
 
+    def _purge_points(self):
+        """清空集合里的全部点（保留集合本身与向量维度）。
+
+        用途：全量重建的兜底。Qdrant 本地模式下删除集合并用同名重建，旧点会复活，
+        所以重建前必须用"匹配全部"的空过滤器显式删一遍；删完再核对计数，
+        万一仍然不为 0 就按 scroll 出来的 ID 逐批删（防御式，正常走不到这里）。
+        """
+        self.client.delete(
+            collection_name=QDRANT_COLLECTION,
+            points_selector=Filter(must=[]),
+        )
+        remaining = int(self.client.count(collection_name=QDRANT_COLLECTION, exact=True).count)
+        while remaining:
+            points, offset = self.client.scroll(
+                collection_name=QDRANT_COLLECTION, limit=1000, offset=None, with_payload=False
+            )
+            if not points:
+                break
+            self.client.delete(
+                collection_name=QDRANT_COLLECTION,
+                points_selector=[p.id for p in points],
+            )
+            remaining = int(self.client.count(collection_name=QDRANT_COLLECTION, exact=True).count)
+        return remaining
+
     # ============== 向量化构建（增量 / 全量）==============
 
     def build(self, full: bool = False) -> dict:
@@ -222,6 +279,12 @@ class KBVectorStore:
         # 先探测向量维度：嵌入一条短文本，len(向量) 即维度，用于创建集合
         probe = self._embed(["维度探测"])[0]
         self._ensure_collection(len(probe))
+
+        # 全量重建时再显式清空一次：Qdrant 本地模式有个坑——delete_collection 之后
+        # 用同名重建集合，旧点会被复活（2026-11-25 实测：删掉 3 个点的集合、重建后
+        # 只 upsert 1 个点，count 仍是 3）。换维度重建时旧向量就靠这一步真正清掉。
+        if full:
+            self._purge_points()
 
         for meta in files:
             rel_path = meta["rel_path"]
