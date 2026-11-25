@@ -1191,6 +1191,16 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 
 ---
 
+## W1 · STOPWORDS 迁移（✅ 已完成 2026-11-26，V2 整改第 1 票）
+
+> 票源：docs/WIKI-LINE-REFACTOR-V2.md §2 W1（解依赖，行为不变）。
+
+- `kb_retrieval/terms.py` `from kb_query import STOPWORDS`（Wiki 线 import RAG 旧巨石）→ `from kb_wiki_config import WIKI_STOPWORDS`。
+- 迁移前 diff 结论：RAG 线 kb_search/query.py 的 STOPWORDS 在 kb_query 原 37 词之外另收 15 个提问腔/指令动词（意思/含义/定义/结合/说明/解释/注明/出处/依据/根据/典型/做法/举例/简述/概述）——两线口径已分叉，按文档拆两常量：RAG 留 kb_search/query.py 自己那份，Wiki 线 WIKI_STOPWORDS 落 kb_wiki_config.py，**保持原 37 词不动**（terms 宽松抽词口径在其上建+测，W1 只解依赖不改行为）。
+- 验收：kb_retrieval/ 与 kb_wiki_search.py 中 `from kb_query import` 0 条；pytest 全绿。
+
+---
+
 ## 建议节奏
 
 | 阶段 | Tickets | 产出 |

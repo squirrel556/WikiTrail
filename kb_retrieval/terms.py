@@ -87,7 +87,7 @@ class TermCandidates:
 
 
 def _loose_tokens(text: str):
-    """第二层抽词：jieba 基础分词 + 停用词过滤（与 kb_query.parse_query 同口径）。
+    """第二层抽词：jieba 基础分词 + 停用词过滤（WIKI_STOPWORDS 口径，W1 前与 kb_query.parse_query 同源）。
 
     只留长度 ≥2 的中文词，或含英文字母/数字的短词（MCP、4j）。
     为什么要这一层，而不是只靠词性白名单：
@@ -100,11 +100,11 @@ def _loose_tokens(text: str):
 
     import jieba
 
-    from kb_query import STOPWORDS
+    from kb_wiki_config import WIKI_STOPWORDS
 
     for token in jieba.cut(text):
         token = token.strip()
-        if not token or token in STOPWORDS:
+        if not token or token in WIKI_STOPWORDS:
             continue
         if len(token) >= 2 or re.search(r"[A-Za-z0-9]", token):
             yield token
