@@ -176,11 +176,11 @@ def test_merge_groups_merges_by_model_output(monkeypatch):
     模型输出的是**编号**（第 1 条是「大模型」、第 4 条是「RAG」），不是词名——
     输出词名会让 301 个词撑爆输出上限，改成编号后只要一千多 token。
     """
-    import kb_agent
+    import kb_llm
 
-    monkeypatch.setattr(kb_agent, "chat_completion",
+    monkeypatch.setattr(kb_llm, "chat_completion",
                         lambda *a, **kw: {"groups": [[1, 2, 3], [4]]})
-    monkeypatch.setattr(kb_agent, "LAST_LLM_USAGE", {"input_tokens": 10, "output_tokens": 5})
+    monkeypatch.setattr(kb_llm, "LAST_LLM_USAGE", {"input_tokens": 10, "output_tokens": 5})
 
     groups = {
         "大模型": _g("大模型", conf=0.9),
@@ -197,11 +197,11 @@ def test_merge_groups_merges_by_model_output(monkeypatch):
 
 def test_merge_groups_falls_back_on_failure(monkeypatch):
     """模型归并失败要降级，不能把建库卡死。"""
-    import kb_agent
+    import kb_llm
 
-    monkeypatch.setattr(kb_agent, "chat_completion",
+    monkeypatch.setattr(kb_llm, "chat_completion",
                         lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("接口炸了")))
-    monkeypatch.setattr(kb_agent, "LAST_LLM_USAGE", {"input_tokens": 0, "output_tokens": 0})
+    monkeypatch.setattr(kb_llm, "LAST_LLM_USAGE", {"input_tokens": 0, "output_tokens": 0})
     monkeypatch.setattr("kb_ingest.refine.time.sleep", lambda _s: None)
 
     groups = {"Skill": _g("Skill"), "skills": _g("skills"), "RAG": _g("RAG")}
@@ -212,12 +212,12 @@ def test_merge_groups_falls_back_on_failure(monkeypatch):
 
 def test_merge_groups_skips_llm_for_single_group(monkeypatch):
     """只有一个词时不该白花一次调用。"""
-    import kb_agent
+    import kb_llm
 
     def _boom(*a, **kw):
         raise AssertionError("不该被调用")
 
-    monkeypatch.setattr(kb_agent, "chat_completion", _boom)
+    monkeypatch.setattr(kb_llm, "chat_completion", _boom)
     merged, records, usage = merge_groups({"RAG": _g("RAG")}, cfg={})
     assert set(merged) == {"RAG"} and records == [] and usage["input_tokens"] == 0
 
@@ -238,11 +238,11 @@ def test_coerce_group_accepts_legacy_term_field():
 
 def test_failed_batch_is_logged_and_others_continue(monkeypatch, tmp_path):
     """一批判不出来，不能让整轮白跑：记录失败、继续下一批。"""
-    import kb_agent
+    import kb_llm
 
-    monkeypatch.setattr(kb_agent, "chat_completion",
+    monkeypatch.setattr(kb_llm, "chat_completion",
                         lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("接口炸了")))
-    monkeypatch.setattr(kb_agent, "LAST_LLM_USAGE", {"input_tokens": 0, "output_tokens": 0})
+    monkeypatch.setattr(kb_llm, "LAST_LLM_USAGE", {"input_tokens": 0, "output_tokens": 0})
     monkeypatch.setattr("kb_ingest.refine.time.sleep", lambda _s: None)
 
     terms = {"甲": _c("甲", 2), "乙": _c("乙", 3), "丙": _c("丙", 4)}

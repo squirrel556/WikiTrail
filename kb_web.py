@@ -25,9 +25,11 @@ import sys
 
 from flask import Flask, Response, jsonify, render_template, request, stream_with_context
 
-from kb_agent import KBAgent, load_llm_config
+from kb_agent import KBAgent
+from kb_llm import load_llm_config
 from kb_answer import KBAnswer
-from kb_config import DB_PATH, PROJECT_ROOT, VAULT_ROOT, WIKI_MAX_HOPS, WIKI_MAX_PAGES, WIKI_MAX_ROUNDS, WIKI_PAGES_PER_ROUND
+from kb_config import DB_PATH, PROJECT_ROOT, VAULT_ROOT
+from kb_wiki_config import WIKI_MAX_HOPS, WIKI_MAX_PAGES, WIKI_MAX_ROUNDS, WIKI_PAGES_PER_ROUND
 from kb_wiki import KBWikiAgent
 from kb_library import (create_local_vault, get_job, get_searchable_bases,
                         list_imported_bases, resolve_search_base, start_index_job)

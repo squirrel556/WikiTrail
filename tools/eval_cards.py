@@ -22,7 +22,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from kb_agent import LAST_LLM_USAGE, chat_completion, load_llm_config
+from kb_llm import LAST_LLM_USAGE, chat_completion, load_llm_config
 from kb_retrieval import cards as C
 from kb_retrieval.answerer import answer as answer_with_citations
 

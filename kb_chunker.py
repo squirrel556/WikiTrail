@@ -68,7 +68,7 @@ _BARE_DATA_RE = re.compile(r"data:image/[\w.+-]+;base64,[A-Za-z0-9+/=]{80,}", re
 IMAGE_PLACEHOLDER = "〔图片〕"
 
 
-def _fold_inline_images(text: str) -> str:
+def fold_inline_images(text: str) -> str:
     """把内联图片的 base64 数据折成占位符，其余文字原样保留。
 
     为什么在切片阶段折、而不在解析阶段删：
@@ -103,7 +103,7 @@ class Chunk:
 
 # ============== 内部辅助函数 ==============
 
-def _split_blocks(body_lines: list, body_start_line: int) -> list:
+def split_blocks(body_lines: list, body_start_line: int) -> list:
     """把正文切成结构块。
 
     块的类型：
@@ -181,7 +181,7 @@ def _split_blocks(body_lines: list, body_start_line: int) -> list:
     return blocks
 
 
-def _heading_text(block: dict) -> str:
+def heading_text(block: dict) -> str:
     """从标题块中取出标题文字（去掉 # 号，并去掉表情符号与 [[双链]] 标记），供标题路径拼装使用。
 
     清洗规则与 kb_parser 的标题清洗一致（用户要求标题不带表情包）；
@@ -488,8 +488,8 @@ def build_chunks(doc: ParsedDoc, options: dict = None, stats: dict = None) -> li
 
     # 内联图片的 base64 先折成「〔图片〕」：一行几个字符，不再撑出几百个编码碎片。
     # 只影响切片单元的长度，原文文件不动，行号也不变。
-    body_lines = [_fold_inline_images(line) for line in doc.body_lines]
-    blocks = _split_blocks(body_lines, doc.body_start_line)
+    body_lines = [fold_inline_images(line) for line in doc.body_lines]
+    blocks = split_blocks(body_lines, doc.body_start_line)
     if not blocks:
         return []
 
@@ -513,7 +513,7 @@ def build_chunks(doc: ParsedDoc, options: dict = None, stats: dict = None) -> li
             # 出栈到层级更高的标题之下，维护「标题路径」的父子关系
             while stack and stack[-1][0] >= b["level"]:
                 stack.pop()
-            stack.append((b["level"], _heading_text(b)))
+            stack.append((b["level"], heading_text(b)))
             if b["level"] <= split_level:
                 # 主章节边界：开启新章节
                 cur = {"path": [t for _, t in stack], "blocks": []}
@@ -555,7 +555,7 @@ def build_chunks(doc: ParsedDoc, options: dict = None, stats: dict = None) -> li
                     # 新子标题开启新组，标题路径在章节路径基础上追加
                     while sub_stack and sub_stack[-1][0] >= b["level"]:
                         sub_stack.pop()
-                    sub_stack.append((b["level"], _heading_text(b)))
+                    sub_stack.append((b["level"], heading_text(b)))
                     gcur = {
                         "path": sec["path"] + [t for _, t in sub_stack],
                         "blocks": [],

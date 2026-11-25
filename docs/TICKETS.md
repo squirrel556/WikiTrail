@@ -1156,6 +1156,41 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 
 ---
 
+## T27 · RAG/Wiki 两线解耦（✅ 已完成 2026-11-25）
+
+> 编号说明：T26 已被 `docs/T26-EXECUTION.md`（多跳导航重写）占用，本票顺延为 T27。
+> 依据：`docs/notes/wiki-rag-coupling-audit.md`（只检测报告，发现①~⑥）；用户批准拆其中 4 项。
+
+**为什么有这张票**：用户把两条路线在文档层面分开后，要求先检测代码耦合（只检测不改），再按结果拆分。
+检测结论：RAG 侧干净，耦合全长在 Wiki 侧，最大的结是 kb_agent——Wiki 线调 LLM、调决策模型全部经过这个 Agentic 模块。
+
+**拆了什么（4 项）**
+
+1. **拆 kb_agent 结（发现①②③）**
+   - 新 `kb_llm.py`（94 行，两线共享的回答模型调用层）：`LLM_MAX_TOKENS`/`LLM_TEMPERATURE`/`LLM_TIMEOUT`、`load_llm_config`、`chat_completion`、`LAST_LLM_USAGE`，逐字迁自 `kb_agent.py` 原 41-47/70-142 行；
+   - 新 `kb_core/decision/calls.py`（45 行）：`load_dt_config` + `lingdt_decide`，迁自 kb_agent 原 184-218 行的纯转发（原注释自认「为不改 kb_wiki 既有调用点保留」）；kb_wiki 与 kb_agent 共用，函数名与签名不变；
+   - `kb_agent.py` 624 → 493 行：删 LLM 三件套与决策转发，只留 SYSTEM_PROMPT、轮数/门槛常量与 `KBAgent` 主类；
+   - 消费方全部直连：`kb_wiki.py`、`kb_ingest/refine.py`、`kb_ingest/generate.py`、`kb_retrieval/answerer.py`、`kb_web.py`、`tools/eval.py`、`tools/eval_cards.py`、`tools/eval_wiki.py`、`tests/test_refine.py`（monkeypatch 接缝同步搬家）。
+   - 残留 `import kb_agent` 只剩两处合法消费（要 KBAgent 本体）：`kb_web.py:28`、`tests/test_answer_orchestration.py:257`。
+
+2. **kb_config 拆桶（发现⑥的一半）**：46 个 `WIKI_*` 行为参数（原 kb_config.py 197-492 行）整体迁往新 `kb_wiki_config.py`（ast 定位、整块搬移）；kb_config.py 494 → 198 行，只留两线共享常量（路径、EVIDENCE_TEXT_LIMIT、is_evidence_page、embed/LLM/决策配置键）。改 Wiki 调参不再牵动 RAG 线。
+
+3. **cards.py 默认库错位修复（发现④）**：`from kb_ingest.index_table import DEFAULT_DB`（指 Wiki 索引 %LOCALAPPDATA%\kb_wiki\index.db）改为 `from kb_config import DB_PATH as DEFAULT_DB`（data/kb_index.db）——cards 查询的 files/links/chunks 是 RAG 线表，默认库与表结构对上了。
+
+4. **kb_chunker 私有函数公开化（发现⑤最脆一处）**：`_fold_inline_images`/`_split_blocks`/`_heading_text` → 公开名；`kb_ingest/blocks.py` 与 `tests/test_wiki_blocks.py` 同步改引用。
+
+**不拆的（收编为共享层，用户已确认）**
+- 物理索引库一份两用：Wiki 与 RAG 各取所需，拆库 = 双库同步噩梦；
+- `kb_parser`/`kb_chunker`/`kb_migrate`/`kb_indexer`/`kb_vector` 作为共享建库底座收编，不复制两份；
+- 审计抓手 4（证据资格判定两份、引用校验两份）留给 T26 整改文档定夺。
+
+**验收**
+- 全量 pytest **329 passed**（拆分前基线同为 329，零回归）；
+- 全库 `from kb_config import … WIKI_*` 0 条；`import kb_agent` 仅剩上述两个合法消费点；
+- `python -m py_compile` + import 冒烟全过。
+
+---
+
 ## 建议节奏
 
 | 阶段 | Tickets | 产出 |

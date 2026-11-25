@@ -25,7 +25,9 @@ import re
 import urllib.request
 from pathlib import Path
 
-from kb_config import EVIDENCE_TEXT_LIMIT, resolve_setting  # noqa: F401（kb_wiki 从这里取）
+from kb_config import EVIDENCE_TEXT_LIMIT
+from kb_core.decision.calls import lingdt_decide, load_dt_config
+from kb_llm import chat_completion, load_llm_config
 from kb_query import KBSearch
 from kb_search import Channel, fuse
 from kb_search.fuse import SOURCE_DECAY
@@ -38,13 +40,8 @@ MAX_ROUNDS_DEFAULT = 5
 # EVIDENCE_PER_ROUND：每轮检索最多吸收进证据池的片段条数（太多会撑爆提示词上下文）。
 EVIDENCE_PER_ROUND = 5
 
-# LLM_MAX_TOKENS / LLM_TEMPERATURE：对话补全参数。
-# max_tokens 限制造成回答长度上限；temperature 取 0.3 偏低值，让模型决策更稳定、少发散。
-LLM_MAX_TOKENS = 2000
-LLM_TEMPERATURE = 0.3
-
-# LLM_TIMEOUT：单次大模型 HTTP 请求超时秒数（多轮循环整体耗时 = 轮数 x 单次耗时）。
-LLM_TIMEOUT = 120
+# LLM_MAX_TOKENS / LLM_TEMPERATURE / LLM_TIMEOUT、load_llm_config、chat_completion、LAST_LLM_USAGE
+# 已迁往 kb_llm.py（两线共享的回答模型调用层，本文件只是普通消费方）。
 
 # SYSTEM_PROMPT：系统提示词（system role），定义智能体的角色、动作协议与铁律。
 # 动作协议要求模型每轮只输出一个 JSON 对象：search 动作带 query/reason，answer 动作带
@@ -65,101 +62,11 @@ SYSTEM_PROMPT = """你是用户 Obsidian 知识库（LLM Wiki）的检索研究�
 - 尽量高效：每轮检索词不要与之前轮次重复。"""
 
 
-# ============== 应用设置读取 ==============
-
-def load_llm_config() -> dict:
-    """读取回答模型（OpenAI 兼容接口，默认 DeepSeek）配置。
-
-    来源优先级见 kb_config.resolve_setting：环境变量 KB_LLM_API_KEY / KB_LLM_BASE_URL / KB_LLM_MODEL，
-    其次 kb_settings.json 的 llm_api_key / llm_base_url / llm_model。
-    """
-    api_key = resolve_setting("KB_LLM_API_KEY", "llm_api_key", "llmApiKey")
-    if not api_key:
-        raise RuntimeError("未配置回答模型密钥：请设置环境变量 KB_LLM_API_KEY，或在 kb_settings.json 填写 llm_api_key")
-    return {
-        "api_key": api_key,
-        "base_url": resolve_setting("KB_LLM_BASE_URL", "llm_base_url", "llmBaseUrl", "https://api.deepseek.com"),
-        "model": resolve_setting("KB_LLM_MODEL", "llm_model", "llmModel", "deepseek-flash"),
-    }
-
-
-# ============== 大模型 HTTP 调用 ==============
-
-# LAST_LLM_USAGE：最近一次对话补全调用的 token 用量快照，只读。
-# 名称由来：last = 最近一次，llm = 大语言模型（本项目指 DeepSeek 回答模型），usage = 接口返回的用量统计。
-# 为何需要它：chat_completion 的返回值是「模型解析出的动作字典」，接口原始响应里的 usage 被丢弃；
-# 评测脚本（tools/eval_wiki.py 模块 6）需要统计每题的作答 token，故在此保留一份内存快照。
-# 它不改变 chat_completion 的返回值结构，也不影响任何既有调用方行为（纯记录）。
-LAST_LLM_USAGE = {"input_tokens": 0, "output_tokens": 0}
-
-
-def chat_completion(
-    messages: list,
-    cfg: dict,
-    *,
-    temperature: float | None = None,
-    max_tokens: int | None = None,
-) -> dict:
-    """调用 DeepSeek chat/completions 接口（OpenAI 兼容协议），返回模型解析出的 JSON 动作。
-
-    参数 messages：对话消息列表（[{"role":"system"/"user"/"assistant","content":"..."}]）；
-    参数 cfg：load_llm_config 的返回值；
-    参数 temperature / max_tokens：可选覆盖，不传就用全局常量。
-    返回：模型输出的 JSON 动作字典（{"action": ...}）。
-    实现：urllib.request（Python 标准库 HTTP 客户端）发 POST，不引入额外第三方依赖。
-
-    为什么留这两个可选参数：检索问答要的是稳定短输出（2000 token 够），
-    而 T4 精筛一次判 20 个词、返回的 JSON 能到 3000 token 以上，
-    用同一个常量会把输出截断成半截 JSON。
-    """
-    url = cfg["base_url"].rstrip("/") + "/chat/completions"
-    payload = {
-        "model": cfg["model"],
-        "messages": messages,
-        "temperature": LLM_TEMPERATURE if temperature is None else temperature,
-        "max_tokens": LLM_MAX_TOKENS if max_tokens is None else max_tokens,
-        # response_format=json_object：接口的 JSON 输出模式，强制输出合法 JSON（动作协议要求）
-        "response_format": {"type": "json_object"},
-    }
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {cfg['api_key']}",   # Bearer 令牌是 OpenAI 兼容接口的标准鉴权头
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=LLM_TIMEOUT) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    # 记录本次调用的 token 用量（DeepSeek 沿用 OpenAI 口径：prompt_tokens 输入、completion_tokens 输出），
-    # 写法是「先清空再更新」，保证快照里只有最近一次调用的数值，不会被上一次残留污染。
-    usage = data.get("usage") or {}
-    LAST_LLM_USAGE["input_tokens"] = int(usage.get("prompt_tokens") or 0)
-    LAST_LLM_USAGE["output_tokens"] = int(usage.get("completion_tokens") or 0)
-    # 响应结构：choices[0].message.content 是模型输出的 JSON 字符串，需再解析一次
-    content = data["choices"][0]["message"]["content"]
-    return json.loads(content)
-
-
-# ============== 决策模型配置（实现在 kb_core，这里只留薄转发）==============
-# 2026-11-19 变更：决策服务的地址 / 模型名 / 密钥原先写在本文件的常量区，其中地址是一个
-# 厂商域名硬编码——后果是别人 clone 下来不改源码就跑不起来，也违背「key 与协议分离」。
-# 现在全部迁到 kb_core：
-#   - 配置读取：kb_core/config.py（优先级 环境变量 KB_DT_* > kb_settings.json 的 dt_* >
-#     旧 Electron 设置 > 无默认；决策服务刻意不给默认地址，因为它随部署而异）
-#   - 协议实现：kb_core/decision/systemone.py（云端服务与本地自托管共用同一份代码，
-#     差异只在构造参数 base_url / model）
-#   - 无决策 key 时自动降级：kb_core/decision/openai_compat.py（用回答模型勉强做决策）
-# 本文件保留 load_dt_config / lingdt_decide 两个函数名，是为了不改 kb_wiki.py 的既有调用点；
-# 新代码请直接用 kb_core.config.build_provider()，不要在这里加东西。
-#
-# 注意：模型版本对决策质量影响很大（实测见 docs/BASELINE.md：1.0 系列命中率只有 54.1%，
-# 1.1 系列 86.5%），所以模型名必须显式配置在 kb_settings.json / 环境变量里，
-# 不再有代码内默认值——默认值最容易在平台悄悄下线模型后变成「静默降级」。
-
-from kb_core.config import dt_config as _dt_config
-from kb_core.decision.systemone import SystemOneProvider
+# ============== 决策模型配置（实现在 kb_core，本文件只是普通消费方）==============
+# 2026-11-25 变更：load_dt_config / lingdt_decide 两个转发函数迁往 kb_core/decision/calls.py，
+# kb_wiki.py 与本文件都改为从那里 import——此前 kb_wiki 依赖 kb_agent 转发，是两线最大的耦合点。
+# 模型版本对决策质量影响很大（docs/BASELINE.md：1.0 系列命中率 54.1%，1.1 系列 86.5%），
+# 模型名必须显式配置在 kb_settings.json / 环境变量，无代码内默认值，防止静默降级。
 
 # DT_ENOUGH_THRESHOLD：「证据足够」判定阈值。
 # enough 问题用 noul 题型（返回 0~1 概率，noul 即该题型名称：输出概率值的判断题），
@@ -179,44 +86,6 @@ SEARCH_DIRECTION_CRITERIA = {
 
 # CANDIDATE_TERM_LIMIT：next_term 候选检索词数量上限（choice 题型选项过多会稀释决策准确率）。
 CANDIDATE_TERM_LIMIT = 8
-
-
-def load_dt_config() -> dict:
-    """读取决策服务配置（薄转发，真实实现在 kb_core.config.dt_config）。
-
-    返回值形状保持不变（api_key / base_url / model / timeout），因为 kb_wiki.py 里有
-    三处调用直接读 cfg["model"] 做展示与记录。改形状会连带动到检索流程，不值得。
-    缺任何一项都直接报错，而不是带着半套配置发请求——403/404 排查成本远高于这里报错。
-    """
-    cfg = _dt_config()
-    missing = [name for name in ("api_key", "base_url", "model") if not cfg.get(name)]
-    if missing:
-        raise RuntimeError(
-            "未配置决策服务：" + "、".join(missing) + " 为空。"
-            "请设置环境变量 KB_DT_API_KEY / KB_DT_BASE_URL / KB_DT_MODEL，"
-            "或在 kb_settings.json 填写 dt_api_key / dt_base_url / dt_model"
-            "（决策服务的地址与模型名没有内置默认值，必须由你填写）"
-        )
-    return cfg
-
-
-def lingdt_decide(state: dict, questions: dict, edges: dict, cfg: dict) -> dict:
-    """调用决策服务完成一组结构化决策（薄转发，真实实现在 kb_core/decision/systemone.py）。
-
-    保留这个函数名的原因：kb_wiki.py 里有两处调用（选页、目录下钻）与这里一处（选检索方向），
-    三处共用同一份实现正是这次重构的目的；改函数名会让 diff 变大而收益为零。
-
-    参数 state / questions / edges / cfg 的含义见 kb_core/decision/provider.py 的接口文档。
-    返回：{"answers", "usage", "layers"}，其中 answers 会被 kb_wiki.validate_dt_answers 再校验一遍。
-    """
-    provider = SystemOneProvider(
-        base_url=cfg["base_url"],
-        api_key=cfg["api_key"],
-        model=cfg["model"],
-        timeout=cfg.get("timeout", 30),
-    )
-    return provider.decide(state, questions, edges)
-
 
 # ============== 智能体主类 ==============
 

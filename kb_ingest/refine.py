@@ -236,7 +236,7 @@ def refine_batch(
     为什么要贴错误而不是简单重发：模型看到"漏了这些词"会补齐，
     看到"type 必须是 concept 或 entity"会改字段——盲目重发通常复现同一个错误。
     """
-    from kb_agent import LAST_LLM_USAGE, chat_completion
+    from kb_llm import LAST_LLM_USAGE, chat_completion
 
     user_text = _format_batch(batch, max_contexts)
     expected = [term for term, _ in batch]
@@ -279,7 +279,7 @@ def refine_terms(
     参数 terms：aggregate.collect 的产出；
     参数 batch_size：每批几个词；
     参数 max_contexts：每词送几条上下文；
-    参数 cfg：LLM 配置，不传就用 kb_agent.load_llm_config()；
+    参数 cfg：LLM 配置，不传就用 kb_llm.load_llm_config()；
     参数 failed_log：失败批次落盘位置，None 表示不落盘；
     参数 progress：是否打印进度（测试里关掉）。
     """
@@ -287,7 +287,7 @@ def refine_terms(
         return {}, RefineStats()
 
     if cfg is None:
-        from kb_agent import load_llm_config
+        from kb_llm import load_llm_config
 
         cfg = load_llm_config()
 
@@ -532,11 +532,11 @@ def merge_groups(
         return groups, [], {"input_tokens": 0, "output_tokens": 0, "fallback": False}
 
     if cfg is None:
-        from kb_agent import load_llm_config
+        from kb_llm import load_llm_config
 
         cfg = load_llm_config()
 
-    from kb_agent import LAST_LLM_USAGE, chat_completion
+    from kb_llm import LAST_LLM_USAGE, chat_completion
 
     names = list(groups)
     listing = "\n".join(

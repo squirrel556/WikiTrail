@@ -33,7 +33,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 import sqlite3
 
 import jieba.posseg as pseg      # pseg = postag segment（带词性标注的分词），用于筛「专有名词」
-import kb_agent                  # kb_agent 模块：用于读取 LAST_LLM_USAGE 作答 token 快照
+import kb_llm                   # kb_llm 模块：用于读取 LAST_LLM_USAGE 作答 token 快照
 from kb_answer import KBAnswer
 from kb_wiki import KBWikiAgent
 
@@ -144,7 +144,7 @@ def _noise_limit(con) -> int:
     评测集若选了 df_files 超过该阈值的词条（如「验收」「采购」这类库内泛词），
     检索侧会把它们当噪声剔除，题目就测不到锚点路，所以生成用例时要先按同一口径筛。
     """
-    from kb_config import WIKI_NOISE_ABS_MAX
+    from kb_wiki_config import WIKI_NOISE_ABS_MAX
     total_files = con.execute("SELECT COUNT(1) FROM files").fetchone()[0]
     return min(max(10, int(total_files * 0.15)), WIKI_NOISE_ABS_MAX)
 
@@ -416,14 +416,14 @@ def eval_full(agent: KBWikiAgent, query: str, timeout_note: str = "") -> dict:
      completeness/evidence/answer/trace/decision_api）。
     口径说明：
       - 决策 token 取 result["decision_api"]["usage"]（kb_wiki 在每轮 LingDT 调用后累加）；
-      - 作答 token 取 kb_agent.LAST_LLM_USAGE 快照（chat_completion 每次调用时写入，
+      - 作答 token 取 kb_llm.LAST_LLM_USAGE 快照（chat_completion 每次调用时写入，
         一次问答只有一次作答调用，所以在 run_events 结束后立刻读取就是本题的作答用量）。
     返回：evidence_paths / citations / elapsed_ms / decision_tokens / answer_tokens / rounds
           / candidate_snapshot（每轮送给决策模型的候选，recall 的唯一数据来源）。
     """
     # 每次读取前先把作答用量快照清零，避免上一题的残留混进本题
-    kb_agent.LAST_LLM_USAGE["input_tokens"] = 0
-    kb_agent.LAST_LLM_USAGE["output_tokens"] = 0
+    kb_llm.LAST_LLM_USAGE["input_tokens"] = 0
+    kb_llm.LAST_LLM_USAGE["output_tokens"] = 0
     started = time.perf_counter()
     result = None
     for event in agent.run_events(query):
@@ -452,8 +452,8 @@ def eval_full(agent: KBWikiAgent, query: str, timeout_note: str = "") -> dict:
         "elapsed_ms": elapsed_ms,
         "decision_tokens": {"input": int(decision_usage.get("input_tokens") or 0),
                             "output": int(decision_usage.get("output_tokens") or 0)},
-        "answer_tokens": {"input": int(kb_agent.LAST_LLM_USAGE["input_tokens"]),
-                          "output": int(kb_agent.LAST_LLM_USAGE["output_tokens"])},
+        "answer_tokens": {"input": int(kb_llm.LAST_LLM_USAGE["input_tokens"]),
+                          "output": int(kb_llm.LAST_LLM_USAGE["output_tokens"])},
     }
 
 

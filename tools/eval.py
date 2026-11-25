@@ -42,7 +42,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from kb_answer import KBAnswer
 from kb_retrieval.answerer import answer as answer_with_citations
 from kb_retrieval.router import route
-from kb_agent import load_llm_config, chat_completion, LAST_LLM_USAGE
+from kb_llm import load_llm_config, chat_completion, LAST_LLM_USAGE
 
 DEFAULT_CASES = PROJECT_ROOT / "data" / "eval_cases_enterprise.json"
 DEFAULT_BASELINE = PROJECT_ROOT / "data" / "baseline" / "baseline_before.json"

@@ -39,7 +39,7 @@
 #   响应：answers 平铺 + usage（input_tokens/output_tokens）+ errorCode（0 成功，非 0 业务错误
 #   带 errorDesc）+ warnings + layers（DAG 分层执行证据）；
 #   约束（云端免费期间）：单请求 16K 上下文、32 个问题、255 个选项、DAG 深度 4 层。
-# 实现与厂商隔离见 kb_core/decision/；本文件只调 kb_agent.lingdt_decide 这个转发函数。
+# 实现与厂商隔离见 kb_core/decision/；本文件只调 kb_core.decision.calls.lingdt_decide（2026-11-25 迁自 kb_agent）。
 #
 # 覆盖性问题（「有多少篇 / 全部有哪些 / 所有笔记中」）单独走全量枚举 + 全文扫描核验，
 # 不让决策模型抽样选页，也不只取向量 Top-K（见 run_coverage）。
@@ -50,7 +50,8 @@ import sqlite3
 import time
 from pathlib import Path
 
-from kb_config import (
+from kb_config import EVIDENCE_TEXT_LIMIT, is_evidence_page
+from kb_wiki_config import (
     WIKI_AGG_EXPAND_PAGES,
     WIKI_AGG_MIN_PAGES,
     WIKI_ANCHOR_BACKLINK_LIMIT,
@@ -97,7 +98,6 @@ from kb_config import (
     WIKI_TOC_FULL_EXPAND_MAX_FILES,
     WIKI_TOC_LEAF_EXPAND_MAX,
     WIKI_TOC_PAGE_LIMIT,
-    is_evidence_page,
 )
 from kb_indexer import segment_text
 from kb_migrate import MIN_ANCHOR_TERM_LEN
@@ -106,13 +106,8 @@ from kb_chunker import build_chunks
 from kb_citation import compose_with_citations
 from kb_graph import LinkGraph
 from kb_wiki_search import WikiSearch, parse_terms
-from kb_agent import (
-    EVIDENCE_TEXT_LIMIT,
-    chat_completion,
-    lingdt_decide,
-    load_dt_config,
-    load_llm_config,
-)
+from kb_core.decision.calls import lingdt_decide, load_dt_config
+from kb_llm import chat_completion, load_llm_config
 
 
 # ============== 回答模型提示词 ==============

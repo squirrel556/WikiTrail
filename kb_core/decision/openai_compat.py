@@ -14,11 +14,10 @@
 #     - 同样的请求两次结果可能不同（决策模型的分层打分相对稳定）
 #   所以 build_provider() 的优先级永远是：有决策 key 走 systemone，没有才走这里。
 #
-# 为什么自带一个极简 chat 客户端（不 import kb_agent.chat_completion）：
-#   kb_agent 是上层的智能体编排模块，决策层反过来 import 它会造成循环依赖
-#   （kb_agent → 决策层 → kb_agent），也让「决策层可独立测试」这件事失效。
-#   kb_agent.chat_completion 还会顺手写全局 LAST_LLM_USAGE 快照，那个副作用是给
-#   评测统计作答 token 用的，不该混进决策调用。所以这里只放 30 行必要代码。
+# 为什么自带一个极简 chat 客户端（不 import kb_llm.chat_completion）：
+#   kb_llm.chat_completion 会顺手写全局 LAST_LLM_USAGE 快照，那个副作用是给
+#   评测统计作答 token 用的，不该混进决策调用；决策层保持对上层零依赖。
+#   （2026-11-25 chat_completion 已迁出 kb_agent，循环依赖的顾虑不复存在，副作用顾虑仍在。）
 
 from __future__ import annotations
 

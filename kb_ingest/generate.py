@@ -262,7 +262,7 @@ def generate_for_group(
     参数 source_count：这个词在**全库**出现过几篇笔记（不是证据条数）。
     为什么单独传：证据只取前 8 条，条数不等于来源数；用条数判断"来源不足"会误伤。
     """
-    from kb_agent import LAST_LLM_USAGE, chat_completion
+    from kb_llm import LAST_LLM_USAGE, chat_completion
 
     allow_summary = source_count >= MIN_SOURCES_FOR_SUMMARY
     user = _format_prompt(g, evidence, neighbors)
@@ -305,7 +305,7 @@ def generate_pages(
     参数 limit：只生成前 N 个（按传入顺序）；
     """
     if cfg is None:
-        from kb_agent import load_llm_config
+        from kb_llm import load_llm_config
 
         cfg = load_llm_config()
 

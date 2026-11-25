@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from kb_chunker import _fold_inline_images
+from kb_chunker import fold_inline_images
 from kb_ingest.blocks import (  # noqa: F401
     WikiPageBlock,
     WIKI_BLOCK_MAX,
@@ -26,7 +26,7 @@ def _doc(tmp_path: Path, body: str, name: str = "note.md"):
 
 def _flat(doc) -> str:
     """"原文正文"（折叠图片后），用来验证页面拼接逐字还原。"""
-    return "".join(_fold_inline_images(line) for line in doc.body_lines)
+    return "".join(fold_inline_images(line) for line in doc.body_lines)
 
 
 def _long_body(sections: int = 6, para_chars: int = 700) -> str:

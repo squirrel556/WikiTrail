@@ -198,9 +198,9 @@ def answer(
 ) -> AnswerResult:
     """作答主入口：接 RAG 证据 → 调回答模型 → 校验引用。
 
-    参数 llm：可注入的回答函数（签名同 kb_agent.chat_completion），测试时用假函数零成本；
-              None 时现场加载 kb_agent.chat_completion（真调用，花钱，先报费用确认）。
-    参数 cfg：回答模型配置，llm 为 None 时必填（由 kb_agent.load_llm_config() 提供）。
+    参数 llm：可注入的回答函数（签名同 kb_llm.chat_completion），测试时用假函数零成本；
+              None 时现场加载 kb_llm.chat_completion（真调用，花钱，先报费用确认）。
+    参数 cfg：回答模型配置，llm 为 None 时必填（由 kb_llm.load_llm_config() 提供）。
     参数 text_limit：单条证据拼进提示词的字数上限。
 
     证据为空时不调模型（省钱），直接返回"未找到足够依据"。
@@ -213,9 +213,9 @@ def answer(
     messages = build_prompt(query, ev, text_limit=text_limit)
     if llm is None:
         if cfg is None:
-            from kb_agent import load_llm_config
+            from kb_llm import load_llm_config
             cfg = load_llm_config()
-        from kb_agent import chat_completion
+        from kb_llm import chat_completion
         llm = chat_completion
 
     try:

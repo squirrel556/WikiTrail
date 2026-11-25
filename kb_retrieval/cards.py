@@ -20,7 +20,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from kb_core.decision.fallback import switch_note as _switch_note
-from kb_ingest.index_table import DEFAULT_DB, connect
+# 2026-11-25 解耦修复：原 DEFAULT_DB 来自 kb_ingest.index_table（指 Wiki 线索引库
+# %LOCALAPPDATA%\kb_wiki\index.db），但 cards 查询的 files/links/chunks 是 RAG 线表，
+# 默认库应对齐 kb_config.DB_PATH（data/kb_index.db），与 kb_answer/kb_query 同源。
+from kb_config import DB_PATH as DEFAULT_DB
+from kb_ingest.index_table import connect
 from kb_retrieval.terms import (  # 复用同一条题面，避免两处慢慢漂移
     MATCH_INSTRUCTIONS,
     MAX_QUESTIONS_PER_CALL,

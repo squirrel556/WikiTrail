@@ -23,7 +23,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from kb_chunker import _fold_inline_images, _heading_text, _split_blocks
+from kb_chunker import fold_inline_images, heading_text, split_blocks
 from kb_parser import ParsedDoc
 
 # 正文（折叠图片后）不超过它就整篇一页，不做切分
@@ -142,7 +142,7 @@ def _block_heading_paths(blocks: list, doc_title: str) -> list[str]:
         if block["kind"] == "heading":
             while stack and stack[-1][0] >= block["level"]:
                 stack.pop()
-            stack.append((block["level"], _heading_text(block)))
+            stack.append((block["level"], heading_text(block)))
         parts = [text for _level, text in stack]
         if parts and (parts[0] == doc_title or parts[0].startswith(doc_title)):
             parts = parts[1:]
@@ -168,12 +168,12 @@ def build_wiki_blocks(
     if doc.is_empty or not doc.body_lines:
         return []
 
-    folded = [_fold_inline_images(line) for line in doc.body_lines]
+    folded = [fold_inline_images(line) for line in doc.body_lines]
     flat = "".join(folded)
     if not flat.strip():
         return []
 
-    blocks = _split_blocks(folded, doc.body_start_line)
+    blocks = split_blocks(folded, doc.body_start_line)
     if not blocks:
         return []
 
