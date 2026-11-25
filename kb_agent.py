@@ -21,10 +21,10 @@
 
 import json
 import os
-import re
 import urllib.request
 from pathlib import Path
 
+from kb_citation import compose_with_citations
 from kb_config import EVIDENCE_TEXT_LIMIT
 from kb_core.decision.calls import lingdt_decide, load_dt_config
 from kb_llm import chat_completion, load_llm_config
@@ -245,7 +245,7 @@ class KBAgent:
                            "reason": "轮数用尽，基于已有证据作答", "new_evidence": []})
 
         # 第 5 步：生成式大模型（DeepSeek）一次性归纳作答（全程唯一一次生成式调用），
-        # 再经 _compose 做引用编号校验（编造的引用丢弃，证据不足明确说明）
+        # 再经 _compose 做引用校验（W2 起统一口径：编造引用标记不删，走 kb_citation）
         answer_action = self._compose_prompt(query, evidence, llm_cfg)
         answer = self._compose(query, answer_action, evidence)
 
@@ -454,40 +454,17 @@ class KBAgent:
         """把模型的作答动作组装成最终回答，并校验引用编号真实存在（防模型编造引用）。
 
         参数 query：问题原文；answer_action：模型的 action=answer 动作；evidence：全局证据池。
-        返回：{text, insufficient, used_evidence, citations}
-          text        —— 回答文本（模型归纳作答，含 [n] 引用编号）；
+        返回：{text, insufficient, used_evidence, invalid_citation, invalid_field,
+               invalid_citation_rate, citations}
+          text        —— 回答文本（模型归纳作答，含 [n] 引用编号，编造编号原样保留）；
           insufficient—— 是否证据不足（模型判定或未引用任何证据）；
-          used_evidence —— 实际引用到的证据编号；
-          citations   —— 引用来源（只保留真实存在的编号，带文件路径/标题路径/行号，可回链）。
+          used_evidence —— 实际引用到的（真实存在的）证据编号；
+          citations   —— 引用来源（只装真实存在的编号，带文件路径/标题路径/行号，可回链）。
         """
-        text = (answer_action.get("answer") or "").strip()
-        # 从回答文本中提取实际出现的 [n] 引用编号（正则 \[(\d+)\]：匹配方括号内的数字）
-        cited = sorted({int(n) for n in re.findall(r"\[(\d+)\]", text)})
-        valid = {h["n"] for h in evidence}
-        cited = [n for n in cited if n in valid]   # 丢弃模型编造的编号（不存在于证据池的）
-        insufficient = bool(answer_action.get("insufficient")) or not cited
+        # W2：校验段删除，统一委托 kb_citation.compose_with_citations。
+        # 口径从「静默丢弃」改为「标记不删」（T10 用户拍板的标准口径）：
+        # 编造编号保留在回答文本里，记进 invalid_citation / invalid_field /
+        # invalid_citation_rate；citations 只装真实编号，带路径行号可回链。
+        return compose_with_citations(query, answer_action, evidence)
 
-        citations = []
-        by_n = {h["n"]: h for h in evidence}
-        for n in cited:
-            h = by_n[n]
-            citations.append({
-                "n": n,
-                "title": h["title"],
-                "rel_path": h["rel_path"],
-                "abs_path": h["abs_path"],
-                "heading_path": h["heading_path"],
-                "start_line": h["start_line"],
-                "end_line": h["end_line"],
-                "match_type": h["match_type"],
-                "source": h["source"],
-                "expand_via": h.get("expand_via"),
-                "score": h["score"],
-                "sentences": [h["text"][:EVIDENCE_TEXT_LIMIT]],
-            })
-        return {
-            "text": text,
-            "insufficient": insufficient,
-            "used_evidence": cited,
-            "citations": citations,
-        }
+

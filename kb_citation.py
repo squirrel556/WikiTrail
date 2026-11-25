@@ -1,34 +1,81 @@
 # -*- coding: utf-8 -*-
 # ============== 模块名称：kb_citation（引用校验与回答组装）==============
 # 两条线共用同一套「引用红线」：回答里出现的 [n] 必须真实存在于证据池，
-# 编造的编号一律丢弃；证据池为空时不假装作答。
+# 编造的编号不进 citations；证据池为空时不假装作答。
 # 这里不 import kb_agent / kb_answer / kb_search：谁拼提示词谁调用本模块，校验逻辑只有一份。
+#
+# W2（2026-11-26，V2 整改第 2 票）口径统一为「标记不删」（T10 用户 2026-11-21 拍板）：
+#   回答文本保持模型原话，越界编号原样留在文本里，同时记进
+#   invalid_citation（文本越界）/ invalid_field（used_evidence 字段越界）/
+#   invalid_citation_rate（越界占比），供评测与前端显示「模型这里编造了出处」。
+#   kb_agent._compose 的「静默丢弃」与 kb_retrieval/answerer 的独立实现
+#   都已收敛到这里：全仓库引用校验逻辑只有这一份。
 
 import re
 
 from kb_config import EVIDENCE_TEXT_LIMIT
 
+# 引用编号正则：匹配回答文本里的 [数字]，如 [1]、[12]。
+_CITE_RE = re.compile(r"\[(\d+)\]")
+
 
 def cited_numbers(text: str, evidence: list) -> list:
     """从回答文本里取出真实存在的引用编号（丢弃模型编造的编号）。"""
-    cited = sorted({int(n) for n in re.findall(r"\[(\d+)\]", text or "")})
+    cited = sorted({int(n) for n in _CITE_RE.findall(text or "")})
     valid = {h["n"] for h in evidence}
     return [n for n in cited if n in valid]
 
 
+def _field_numbers(action: dict) -> list:
+    """模型 used_evidence 字段里声明的编号（容错解析：非数字一律跳过）。"""
+    out = []
+    for x in action.get("used_evidence") or []:
+        try:
+            out.append(int(x))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 def compose_with_citations(query: str, action: dict, evidence: list,
                            text_limit: int = EVIDENCE_TEXT_LIMIT) -> dict:
-    """把模型的作答动作组装成回答，只保留可回链的引用。
+    """把模型的作答动作组装成回答，校验引用编号真实存在（防模型编造引用）。
 
+    参数 query：问题原文（保留在签名里供调用方语义完整，校验本身用不到）；
     参数 action：模型输出的 action=answer 动作；evidence：证据池（每条须含 n）。
-    返回：{text, insufficient, used_evidence, citations}，citations 带文件路径与行号可回链。
+    返回：{text, insufficient, used_evidence, invalid_citation, invalid_field,
+           invalid_citation_rate, citations}
+      text              —— 回答原文（保持模型输出，不因越界引用而改写）；
+      used_evidence     —— 文本里实际引用且真实存在的编号（去重排序）；
+      invalid_citation  —— 文本里出现、但证据池里不存在的编号（越界/编造）；
+      invalid_field     —— used_evidence 字段里越界的编号；
+      insufficient      —— 是否证据不足（模型判定或没有任何有效引用）；
+      invalid_citation_rate —— 越界引用占比（分母 = 文本引用 ∪ 字段声明，分母 0 记 0）；
+      citations         —— 有效引用逐条带出处（文件路径 + 行号，可回查核验）。
     """
     text = (action.get("answer") or "").strip()
-    cited = cited_numbers(text, evidence)
-    insufficient = bool(action.get("insufficient")) or not cited
+    valid = {h["n"] for h in evidence}
+
+    # ① 文本里实际引用的编号（正则提取，去重排序）
+    cited_all = sorted({int(n) for n in _CITE_RE.findall(text)})
+    used = [n for n in cited_all if n in valid]
+    invalid_text = [n for n in cited_all if n not in valid]
+
+    # ② used_evidence 字段里的编号也校验（模型可能字段填了但文本没写，或填了不存在的号）
+    field_nums = _field_numbers(action)
+    invalid_field = [n for n in field_nums if n not in valid]
+
+    insufficient = bool(action.get("insufficient")) or not used
+
+    # 越界率：越界编号数 / 全部引用编号数（文本 + 字段），分母为 0 时记 0
+    total_refs = len(set(cited_all) | set(field_nums))
+    invalid_all = len(set(invalid_text) | set(invalid_field))
+    rate = invalid_all / total_refs if total_refs else 0.0
+
+    # ③ 有效引用逐条带出处（可回查到文件 + 行号）
     by_n = {h["n"]: h for h in evidence}
     citations = []
-    for n in cited:
+    for n in used:
         h = by_n[n]
         citations.append({
             "n": n,
@@ -42,7 +89,16 @@ def compose_with_citations(query: str, action: dict, evidence: list,
             "source": h.get("source"),
             "expand_via": h.get("expand_via"),
             "score": h.get("score"),
+            "text": h["text"],
             "sentences": [h["text"][:text_limit]],
         })
-    return {"text": text, "insufficient": insufficient, "used_evidence": cited,
-            "citations": citations}
+
+    return {
+        "text": text,
+        "insufficient": insufficient,
+        "used_evidence": used,
+        "invalid_citation": invalid_text,
+        "invalid_field": invalid_field,
+        "invalid_citation_rate": round(rate, 4),
+        "citations": citations,
+    }

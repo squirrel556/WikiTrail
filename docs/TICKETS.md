@@ -1201,6 +1201,18 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 
 ---
 
+## W2 · 引用校验统一到 kb_citation（✅ 已完成 2026-11-26，V2 整改第 2 票）
+
+> 票源：docs/WIKI-LINE-REFACTOR-V2.md §2 W2。
+
+- kb_citation.compose_with_citations 升级为「标记不删」口径（T10 用户拍板）：text 保持模型原话；新增 invalid_citation / invalid_field / invalid_citation_rate 返回字段；citations 条目同时带 text（原 answerer 形状）与 sentences + match_type + expand_via（原 kb_agent/kb_wiki 形状），三处消费方形状全兼容。
+- kb_retrieval/answerer.py 的 validate_answer 校验段删除 → 委托 kb_citation（Evidence 经 asdict 适配，AnswerResult 映射不变）；本地 _CITE_RE 与 import re 一并移除。
+- kb_agent.py _compose 校验段删除（口径从「静默丢弃」改为「标记不删」）→ 委托 kb_citation；import re 随之移除。
+- kb_wiki.py（对照基线，未动）：本就调用 compose_with_citations，现在额外收到 invalid_* 键（多出的键不影响渲染）。
+- 验收：全仓 invalid_citation 的**实现**只在 kb_citation.py 与 answerer.py（tests/test_answerer.py、tools/eval.py、tools/eval_cards.py 是读公开字段的消费方）；pytest 全绿。
+
+---
+
 ## 建议节奏
 
 | 阶段 | Tickets | 产出 |

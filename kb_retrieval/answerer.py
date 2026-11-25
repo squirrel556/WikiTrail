@@ -11,7 +11,8 @@
 #   1. 证据复用现成 RAG 原文检索，不新建 wiki→原文桥接（链路短、引用天然可反查）。
 #   2. 模型编造引用编号时**标记但不改回答文本**——回答保持模型原话，
 #      另记 invalid_citation 列表（T10 要求比例 < 5%），忠实原貌、便于评测。
-#      这跟旧 kb_agent._compose 的"静默丢弃"不同，是有意为之。
+#      W2（2026-11-26）起这条口径全线统一：kb_agent._compose 原先「静默丢弃」，
+#      现在同样走 kb_citation（标记不删）；校验逻辑只在 kb_citation 存一份。
 #
 # 为什么要做引用校验（本项目最大短板，SPEC 第 11 节）：
 #   旧基线引用正确率只有 44.4%，目标 ≥75%。模型常在 answer 里写 [7]，
@@ -20,11 +21,9 @@
 
 from __future__ import annotations
 
-import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
-# 引用编号正则：匹配回答文本里的 [数字]，如 [1]、[12]。
-_CITE_RE = re.compile(r"\[(\d+)\]")
+from kb_citation import compose_with_citations
 
 # 作答系统提示词：沿用 kb_agent 的动作协议（输出 action=answer 的 JSON、[n] 引用编号）。
 # 这里单独写一份，是因为 answerer 面向的是"已经检索好、只需归纳作答"的场景，
@@ -128,63 +127,24 @@ def validate_answer(
     action: dict,
     evidence: list[Evidence],
 ) -> AnswerResult:
-    """校验模型作答：提取文本引用编号、标记越界、生成可反查的引用列表。
+    """校验模型作答：标记越界引用、生成可反查的引用列表。
 
-    这是本模块的核心。注意用户拍板：**不改回答文本**——越界编号留在原文里，
-    只是同时记进 invalid_citation，让评测和前端都能看到"模型这里编造了出处"。
+    注意用户拍板：**不改回答文本**——越界编号留在原文里，只是同时记进
+    invalid_citation，让评测和前端都能看到"模型这里编造了出处"。
+    实现自 W2 起委托 kb_citation.compose_with_citations（全仓唯一一份校验，
+    kb_agent._compose 同样走它）；本函数只做 Evidence→字典适配与结果映射。
 
     参数 action：模型输出的 action=answer JSON；evidence：证据列表。
     """
-    text = (action.get("answer") or "").strip()
-    valid_n = {e.n for e in evidence}
-
-    # ① 文本里实际引用的编号（正则提取，去重排序）
-    cited = sorted({int(n) for n in _CITE_RE.findall(text)})
-    invalid_text = [n for n in cited if n not in valid_n]
-    used = [n for n in cited if n in valid_n]
-
-    # ② used_evidence 字段里的编号也校验（模型可能字段填了但文本没写，或填了不存在的号）
-    field_raw = action.get("used_evidence") or []
-    field_nums = []
-    for x in field_raw:
-        try:
-            field_nums.append(int(x))
-        except (TypeError, ValueError):
-            continue
-    invalid_field = [n for n in field_nums if n not in valid_n]
-
-    # ③ 有效引用逐条带出处（可反查到文件 + 行号）
-    by_n = {e.n: e for e in evidence}
-    citations = []
-    for n in used:
-        e = by_n[n]
-        citations.append({
-            "n": n,
-            "title": e.title,
-            "rel_path": e.rel_path,
-            "abs_path": e.abs_path,
-            "heading_path": e.heading_path,
-            "start_line": e.start_line,
-            "end_line": e.end_line,
-            "text": e.text,
-            "score": e.score,
-            "source": e.source,
-        })
-
-    insufficient = bool(action.get("insufficient")) or not used
-    # 越界率：越界编号数 / 全部引用编号数（文本 + 字段），分母为 0 时记 0
-    total_refs = len(set(cited) | set(field_nums))
-    invalid_all = len(set(invalid_text) | set(invalid_field))
-    rate = invalid_all / total_refs if total_refs else 0.0
-
+    result = compose_with_citations("", action, [asdict(e) for e in evidence])
     return AnswerResult(
-        text=text,
-        used_evidence=used,
-        invalid_citation=invalid_text,
-        invalid_field=invalid_field,
-        citations=citations,
-        insufficient=insufficient,
-        invalid_citation_rate=round(rate, 4),
+        text=result["text"],
+        used_evidence=result["used_evidence"],
+        invalid_citation=result["invalid_citation"],
+        invalid_field=result["invalid_field"],
+        citations=result["citations"],
+        insufficient=result["insufficient"],
+        invalid_citation_rate=result["invalid_citation_rate"],
     )
 
 
