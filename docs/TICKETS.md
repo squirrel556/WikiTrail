@@ -1389,6 +1389,30 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 
 ---
 
+## T11（V2 整改）· Wiki 线统一评测脚本（✅ 已完成 2026-11-26，V2 整改第 12 票）
+
+> 票源：`docs/WIKI-LINE-REFACTOR-V2.md` T11（规格见 `docs/T26-EXECUTION.md` §3）——eval 支持 `--engine navigator|legacy|cards`，路径质量指标只对 navigator 产出。与本文件 :690 的历史 T11（T0 时代 eval.py 票）非同一票。
+
+**改动**：
+- 新增 `tools/eval_wiki_v2.py`。**没有按 T26 §3.2 字面「重写 tools/eval.py」**（偏离理由写在文件头）：eval.py 已是 RAG 线 37 题评测 + eval_cards.py 的判定库（importlib 按路径加载 judge/judge_disambig/summarize，签名不能动），两线 main 合一与 V2 解耦方向相反；本文件复用 eval.py 的判定函数（同口径单源），只承载 Wiki 线三引擎评测入口。
+- 三引擎 runner 只走公开入口（grep 证实无 `_parse_directory`/`_rank_options`/`detect_coverage`/`_compose` 等内部函数名）：navigator=`nav_adapter.run_navigator`（生产 /api/wiki 同款）、legacy=`KBWikiAgent.run_events`（对照基线，只读不优化）、cards=`cards.select_cards + evidence_for_cards + answerer.answer`。
+- **gold 空间归一层**（本票关键口径）：两套用例 gold 空间不同——eval_cases_wiki.json（36 题）gold=页面正名、eval_cases_enterprise.json（37 题）gold=笔记相对路径（T0 基线空间）。`build_page_map`（pages.page_path + sources → 正名集合）+ `judge_wiki`（证据/引用归一到「路径 ∪ 正名」再与 gold 相交），一套公式同时覆盖两种用例；路径型 gold 与 T0 judge 行为一致（可比基线）；`citation_self_consistent` 恒在引擎原生路径空间判定（防编造）。
+- **路径质量指标（只对 navigator）**：起始页选对率 / 平均跳数 / 收敛率（stop_reason=证据足够 且未降级）/ 误跳率（每跳读页 ∉ gold 的比例），附 T29 三门（≥80% / ≤3 / ≥60%）；报告注明误跳率在 gold 只给关键页时是噪声参考（中间页是否该读由人工抽查 trace 判断）。
+- 库外题（gold 空）单独 correct_refusal_rate（没产出证据 = 正确拒答）；费用预估先打印再执行；CLI `--engine/--cases/--db/--qdrant/--wiki-db/--baseline/--out/--md/--limit/--max-hops/--max-pages/--pages-per-hop/--max-select` 控成本（缺省用例 navigator/legacy=eval_cases_wiki.json、cards=eval_cases_enterprise.json）。
+- 判定/汇总复用 eval.py：importlib 加载为独立实例 `eval_shared_for_wiki_v2`，进程内给 TYPE_LABEL 补 Wiki 题型（alias/semantic/not_in_kb/multi_entity/short_word）后复用同一份 summarize 分组代码。
+- `run_navigator_case` 暴露 `retriever` / `vault_root` 注入位（缺省生产默认），测试与专项评测可注入自己的检索器/语料根。
+
+**核查（T26 §2.4/§2.5，判定不修）**：§2.4 router.py:113 `except (OSError, json.JSONDecodeError): raw=[]` + auto_register 用 default 覆写损坏条目 = docstring 自述的设计行为；§2.5 cards.py:354 `score += 2.0 if i == 0` 与其 docstring「卡片名命中权重最高」一致。两处都不在 V2 票池（W3 票明确只含三 bug），按票面核查后判为设计行为，不修。
+
+**验收**：
+- 新增 `tests/test_eval_wiki_v2.py` 14 条（全部离线零 token：FakeProvider 脚本决策、假作答 llm、临时 sqlite 库 + 临时 vault），覆盖三 runner 端到端、judge_wiki 双 gold 空间（含反斜杠归一）、build_page_map（page_path / sources 字符串与 dict 形式）、path_quality 门与 navigator-only、correct_refusal、legacy 无 result 事件兜底、cards 降级路径、summarize 分组复用、load_baseline 三形状。过程中修了一个真实 bug：NavState.start_pages 条目是 PageRef（dict），评测层原按字符串 set 运算会炸（unhashable dict），按 nav_adapter._entry_name 同语义取正名。
+- 真模型 5 题实测（真实小红书库，决策模型 lingdt-decision-1.1-27b，A01–A05 alias 题：LLM / 大模型 / 检索增强生成 / 技能 / 向量化）：**起始页选对 5/5（全部大语言模型 / RAG 等正名页）、平均跳数 1、收敛 5/5（全部「证据足够」且未降级）、recall@24 1.0、决策命中 1.0、决策 5,348 input token（约 1,070/题，2 次调用/题）、平均 2.38s/题**。T29 的路径质量三门在本 5 题上提前全过（起始页 ≥80%、跳数 ≤3、收敛 ≥60%）；detour_rate 1.0（读页 GPT ∉ gold，属已知噪声口径——gold 只列关键页，GPT 是合理中间页）。作答段 5 题全部如实记录「回答模型调用失败：HTTP Error 402: Payment Required」（DeepSeek chat 欠费，answer_tokens 0）——citation 系指标全 0 是作答失败的连带，不是检索问题。
+- 全量 `pytest -q`：**419 passed**（394 基线 + 本票 14 + 用户 WIP 测试文件 11）。
+
+**已知限制**：作答侧被 DeepSeek 402 欠费卡住——5 题里 citation_accuracy / citation_self_consistent 全为 0（作答失败连带）；充值后重跑 5 题（决策侧会重跑但成本仅约 5.4k input token）→ 全量 36 题 → T29 验收门（含 navigator ≥ legacy 引用正确率对照，legacy 对照也依赖作答模型）。
+
+---
+
 ## 建议节奏
 
 | 阶段 | Tickets | 产出 |
