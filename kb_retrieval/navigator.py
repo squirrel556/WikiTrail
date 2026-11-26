@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from kb_core.decision.provider import DecisionProvider, MULTI_CHOICE, NOUL
 from kb_ingest.index_table import connect
-from kb_retrieval.retriever import PageRef, retrieve
+from kb_retrieval.retriever import PageRef
 
 
 @dataclass
@@ -28,6 +28,8 @@ class NavState:
     stop_reason: str
     degraded: bool
     usage: dict
+    # T28：起始页粗筛快照（候选 canonical 清单，供响应层与评测做「起始页选对率」等路径指标）
+    start_candidates: list = field(default_factory=list)
 
 
 def navigate(
@@ -68,7 +70,7 @@ def navigate(
     try:
         # 1. 粗筛起始候选，再让模型在 MULTI_CHOICE 里选 1-2 个起点。
         try:
-            refs = (retriever or retrieve)(query)
+            refs = (retriever or _default_retriever(db_path))(query)
         except Exception:
             refs = []
 
@@ -89,16 +91,27 @@ def navigate(
                     "sources": [],
                 }
             page = dict(page)
-            page["via"] = "retrieve"
+            via = (ref.get("via") if isinstance(ref, dict) else getattr(ref, "via", "")) or "retrieve"
+            page["via"] = via
             start_candidates.append(
                 {
                     "canonical": canonical,
                     "page": page,
                     "definition": page.get("definition", ""),
-                    "via": "retrieve",
+                    "via": via,
                     "ref": ref,
                 }
             )
+
+        # T28：起始候选快照（供响应层与 T11 评测做「起始页选对率」等路径指标）
+        start_snapshot = [
+            {
+                "canonical": c["canonical"],
+                "via": c.get("via", ""),
+                "definition": c.get("definition", ""),
+            }
+            for c in start_candidates
+        ]
 
         if not start_candidates:
             return NavState(
@@ -110,6 +123,7 @@ def navigate(
                 stop_reason="起始页无法确定",
                 degraded=True,
                 usage=usage_total,
+                start_candidates=start_snapshot,
             )
 
         start_questions = {
@@ -180,6 +194,7 @@ def navigate(
                 stop_reason="起始页无法确定",
                 degraded=True,
                 usage=usage_total,
+                start_candidates=start_snapshot,
             )
 
         start_pages = [_as_page_ref(c) for c in legal_start]
@@ -302,6 +317,7 @@ def navigate(
             stop_reason=stop_reason,
             degraded=degraded,
             usage=usage_total,
+            start_candidates=start_snapshot,
         )
     finally:
         try:
@@ -738,15 +754,20 @@ def _extract_choices(answer: dict) -> list[str]:
 
 def _get_probability(answer: dict) -> float:
     """
-    读取 NOUL 答案中的 probability。
+    读取 NOUL 答案的概率（P(yes)，0~1）。
 
-    设计原因：概率题必须显式读 probability 字段；缺失或异常时按 0 处理，
-    这样调用方会自然走降级路径，而不是把异常当成“证据足够”。
+    真实接口（2026-11-26 实测 lingdt /v1/systemone）noul 题的答案形状是
+    {"type": "noul", "noul": 0.8838}——概率就放在 noul 字段里，与
+    kb_wiki / kb_agent / confirm 的读法一致。probability 键作为兼容
+    路径保留（历史契约测试用它）。
+
+    设计原因：缺失或异常时按 0 处理，这样调用方会自然走降级路径，
+    而不是把异常当成“证据足够”。
     """
     if not isinstance(answer, dict):
         return 0.0
 
-    value = answer.get("probability", 0.0)
+    value = answer.get("noul", answer.get("probability", 0.0))
     try:
         return max(0.0, min(1.0, float(value)))
     except Exception:
@@ -846,3 +867,19 @@ def _decode_json(value: Any, default: Any) -> Any:
         return json.loads(value)
     except Exception:
         return default
+
+
+def _default_retriever(db_path):
+    """navigator 的默认起始页粗筛（T28 接线第 2 点）。
+
+    接 kb_wiki_search.page_candidates：文件级命中 -> 导航页面候选
+    （直接命中 _wiki/概念|实体 页 + 笔记反向到引用它的页面），零模型调用。
+    惰性 import 是为了不让 kb_wiki_search（带 jieba）成为本模块契约测试的硬依赖；
+    retriever 参数保留，供评测注入可控候选。
+    """
+    from kb_wiki_search import page_candidates
+
+    def _retrieve(query: str, limit: int = 10) -> list:
+        return page_candidates(query, db_path=db_path, limit=limit)
+
+    return _retrieve

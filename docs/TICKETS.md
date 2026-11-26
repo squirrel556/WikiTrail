@@ -1225,6 +1225,28 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 
 ---
 
+## T28 · navigator 接线 /api/wiki（✅ 已完成 2026-11-26，V2 整改第 4 票）
+
+> 票源：docs/WIKI-LINE-REFACTOR-V2.md §3 T28。navigator.py（847 行孤岛）自此成为 /api/wiki 默认引擎，旧 KBWikiAgent 转为 legacy 对照分支。
+
+**接线（红线零违反）**：kb_web.py 的 /api/wiki 路由加 `engine` 参数（默认 `navigator`；`legacy` 保留旧 KBWikiAgent，行为零改动；未知值 400）；新 kb_retrieval/nav_adapter.py 薄转换层（NavState→旧响应 12 键形状：query/mode/coverage/directory/rounds/candidate_snapshot/stop_reason/completeness/evidence/answer/trace/decision_api，只做形状映射不装业务）；起始页粗筛 page_candidates()（直连+反向）两份起始候选收敛一份；NavState.degraded=True 时路由到 RAG 线入口 kb_answer（回答前注明「没有专门页面，以下来自原文检索」），不 import RAG 内部函数；流式端点返回 NDJSON 事件流。
+
+**测试（12 条，tests/test_nav_adapter.py，全离线打桩）**：page_candidates 直/反向扩张；navigate 默认粗筛；材料化红线（definition 永不作证据、rel_path 带行号）；wiki_page 兜底（sources 空→整页行号范围）；to_response 12 键形状对照旧引擎；with_rag_fallback；run_navigator 端到端（假 LLM 假 provider）；kb_web 四条（默认 engine=navigator / legacy 不变 / bogus 400 / 降级路由 RAG）+ stream。
+
+**真实接口暴露并修复的四个 bug**（岛式模块第一次接真线，契约测试全绿也拦不住）：
+- ① nav_adapter 形状容错：state.start_pages/start_candidates 条目是 dict 而非对象，六处 .canonical/.via 取值改为 dict.get/attr 双兼容（_entry_name/_entry_via）。
+- ② page_candidates 双库错位：拿 Wiki 索引库喂 WikiSearch 报 OperationalError('no such table: chunks_fts')。签名改为 (query, db_path=None, search_db=None, limit=10)：db_path=Wiki 索引库，search_db=文件级检索库（默认 kb_config.DB_PATH）；另修反向扩张单命中炸破 limit。真实库「RAG 是什么？」→ 10 候选，RAG 排第 6（智能体/大语言模型/Skill/Embedding/微调在前，全部笔记反向）。
+- ③ systemone 协议：真实 API 拒绝 options.dag.edges（errorCode=1 invalid_request:dag_invalid；空 {} 历史被容忍、逐跳带 edges 即炸）。官方文档本无此字段——payload 只留 {model, state, questions}，edges 形参保留仅签名兼容；test_provider 改断言三键。
+- ④ noul 概率键：真实接口 noul 题答案形状 {"type":"noul","noul":0.8838}，概率在 noul 字段；navigator._get_probability 读 probability 键→把「证据足够 0.88」当 0→误停「无值得跳转页」+degraded。修为 answer.get("noul", answer.get("probability", 0.0))，与 kb_wiki/kb_agent/confirm 的读法对齐；tests/test_navigator.py 加回归测试（含缺键/坏值按 0 走降级）。
+
+**真模型验收（lingdt-decision-1.1-27b，小红书库，「RAG 是什么？」）**：10 候选选起始页 RAG（probability 0.9952、confidence 0.974）；第 1 跳 q1=0.8838 证据足够→停步「证据足够」、degraded=False；材料化证据 [1] raw_note（Agent_RAG学习笔记分享7-69c35d.md 第 1-472 行）；trace 七段完整（入口→起始页粗筛→起始页选择→第 1 跳→证据材料化→引用证据→停止原因）；带 [1] 引用作答、completeness=完整；总 input 1006 token。
+
+**已知局限（留给 T11/T29 量测，不在本票动）**：整篇笔记材料化为一条证据（472 行），answerer prompt text_limit=600 只见开头——回答模型如实说「该笔记开头未给出 RAG 定义」。证据分段/窗口化等 T29 拿到路径质量数据再定（V2 不做清单：先拿数据）。
+
+**验收**：pytest **348 passed**（329 基线 + 12 nav_adapter + 1 noul 回归 + 6 用户 expand 测试）；legacy 分支行为与接线前一致（零改动只加分支）。
+
+---
+
 ## 建议节奏
 
 | 阶段 | Tickets | 产出 |

@@ -113,19 +113,20 @@ def test_local_deploy_only_changes_base_url(fake_urlopen):
 
 
 def test_request_body_shape(fake_urlopen):
-    """请求体四件套（model / state / questions / options.dag.edges）一个都不能少。
+    """请求体三件套（model / state / questions）——对齐官方文档。
 
-    缺 edges 字段和传空对象语义不同：服务端靠它决定分层，缺了就不知道要不要做 DAG。
+    官方协议没有 options.dag.edges；实测（2026-11-26，lingdt 决策接口）非空
+    edges 会返回业务错误 errorCode=1 invalid_request:dag_invalid。questions
+    相互独立评估，edges 形参只为兼容 decide() 签名保留，不进请求体。
     """
     calls = fake_urlopen({"answers": {}, "errorCode": 0})
     provider = SystemOneProvider("https://example.invalid", "k", "m")
     provider.decide({"situation": "s"},
                     {"q1": {"type": "noul", "instructions": "够不够",
                             "criteria": {"true": "够", "false": "不够"}}},
-                    {})
+                    {"q3": ["q1", "q2"]})
     body = calls[0]["body"]
-    assert set(body) == {"model", "state", "questions", "options"}
-    assert body["options"]["dag"]["edges"] == {}
+    assert set(body) == {"model", "state", "questions"}
     assert body["questions"]["q1"]["type"] == "noul"
 
 

@@ -51,12 +51,14 @@ class SystemOneProvider:
 
     def decide(self, state: dict, questions: dict, edges: dict | None = None) -> dict:
         check_request(state, questions)
+        # 请求体只有这三件套（对齐官方文档）。options.dag.edges 是本仓库早期
+        # 自创字段：实测 2026-11-26 真实接口对非空 edges 直接返回业务错误
+        # errorCode=1 invalid_request:dag_invalid；questions 之间相互独立评估
+        # （官方口径），edges 形参仅为兼容 decide() 签名保留，不进请求体。
         payload = {
             "model": self.model,
             "state": state,
             "questions": questions,
-            # edges 为空也要传 dag 结构：接口按这个字段决定分层，缺字段和空对象语义不同
-            "options": {"dag": {"edges": edges or {}}},
         }
         req = urllib.request.Request(
             self.base_url + ENDPOINT_PATH,

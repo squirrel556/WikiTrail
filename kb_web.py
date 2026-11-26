@@ -31,6 +31,9 @@ from kb_answer import KBAnswer
 from kb_config import DB_PATH, PROJECT_ROOT, VAULT_ROOT
 from kb_wiki_config import WIKI_MAX_HOPS, WIKI_MAX_PAGES, WIKI_MAX_ROUNDS, WIKI_PAGES_PER_ROUND
 from kb_wiki import KBWikiAgent
+from kb_core.config import build_provider, dt_config
+from kb_ingest.index_table import DEFAULT_DB as WIKI_INDEX_DB
+from kb_retrieval import nav_adapter
 from kb_library import (create_local_vault, get_job, get_searchable_bases,
                         list_imported_bases, resolve_search_base, start_index_job)
 
@@ -468,15 +471,49 @@ def api_rag():
     })
 
 
+def _wiki_engine_name(body):
+    """T28 引擎选择：默认 navigator（多跳导航）；engine=legacy 保留旧 KBWikiAgent（对照/回退）。"""
+    name = str(body.get("engine") or "navigator").strip().lower()
+    return name if name in ("navigator", "legacy") else None
+
+
+def _navigator_result(query, engine, body):
+    """navigator 引擎的共用管道（T28）：粗筛 -> 多跳导航 -> 原始笔记取证 -> 回答模型作答。
+
+    导航降级（state.degraded）时路由到 RAG 线入口 KBAnswer.ask 补答，回答前注明
+    「没有专门页面」。返回 (result, None) 或 (None, {"error": ...})，由调用方转 HTTP。
+    """
+    try:
+        provider = build_provider()
+    except Exception as exc:
+        return None, {"error": f"决策模型不可用：{exc}"}
+    state, result = nav_adapter.run_navigator(
+        query=query,
+        provider=provider,
+        db_path=WIKI_INDEX_DB,
+        model_name=(dt_config() or {}).get("model"),
+        max_hops=int(body.get("max_hops") or WIKI_MAX_HOPS),
+        max_pages=int(body.get("max_pages") or WIKI_MAX_PAGES),
+        pages_per_hop=int(body.get("pages_per_round") or WIKI_PAGES_PER_ROUND),
+    )
+    if state.degraded:
+        rag_result = engine.ask(query)
+        result = nav_adapter.with_rag_fallback(query, result, rag_result)
+    return result, None
+
+
 @app.route("/api/wiki", methods=["POST"])
 def api_wiki():
     """LLM Wiki 入口接口：目录选页 -> 读取正文 -> LingDT 决策按需双链扩展 -> 回答模型作答。
 
-    请求 JSON：{query, max_rounds, pages_per_round, max_pages, max_hops}
+    请求 JSON：{query, engine, max_rounds, pages_per_round, max_pages, max_hops}
       query          —— 用户问题（必填）；
+      engine         —— T28 引擎选择：navigator（默认，kb_retrieval.navigator 多跳导航）
+                        或 legacy（旧 KBWikiAgent，对照/回退用，行为与接线前完全一致）；
       其余四项为流程上限覆盖项（可省略，默认取 kb_config 的 WIKI_* 常量，
-      含义见《知识库检索系统-使用文档.md》「上限默认值与调整方法」）。
-    返回 JSON：KBWikiAgent.run 的完整结果（目录解析状态、每轮选页/读页/扩展溯源、
+      含义见《知识库检索系统-使用文档.md》「上限默认值与调整方法」；
+      navigator 模式只消费 max_pages/max_hops/pages_per_round，max_rounds 忽略）。
+    返回 JSON：两种引擎共用同一响应形状（目录解析状态、每轮选页/读页/扩展溯源、
       每轮充分性判断、停止原因、完整性标注、证据、回答、检索轨迹、决策 API 调用日志）。
     说明：本接口会调用 LingDT 决策 API 与 DeepSeek 回答模型（密钥读自 Electron 应用设置文件，
     由后端代理调用，浏览器不接触密钥），单次请求耗时 = 决策轮数 x 调用耗时 + 作答耗时。
@@ -488,20 +525,28 @@ def api_wiki():
     engine, error = _requested_engine(body)
     if error:
         return error
-    agent = KBWikiAgent(engine)
-    result = agent.run(
-        query=query,
-        max_rounds=int(body.get("max_rounds") or WIKI_MAX_ROUNDS),
-        pages_per_round=int(body.get("pages_per_round") or WIKI_PAGES_PER_ROUND),
-        max_pages=int(body.get("max_pages") or WIKI_MAX_PAGES),
-        max_hops=int(body.get("max_hops") or WIKI_MAX_HOPS),
-    )
+    wiki_engine = _wiki_engine_name(body)
+    if wiki_engine is None:
+        return jsonify({"error": "engine 只支持 navigator / legacy"}), 400
+    if wiki_engine == "legacy":
+        agent = KBWikiAgent(engine)
+        result = agent.run(
+            query=query,
+            max_rounds=int(body.get("max_rounds") or WIKI_MAX_ROUNDS),
+            pages_per_round=int(body.get("pages_per_round") or WIKI_PAGES_PER_ROUND),
+            max_pages=int(body.get("max_pages") or WIKI_MAX_PAGES),
+            max_hops=int(body.get("max_hops") or WIKI_MAX_HOPS),
+        )
+        return jsonify(result)
+    result, err = _navigator_result(query, engine, body)
+    if err:
+        return jsonify(err), 502
     return jsonify(result)
 
 
 @app.route("/api/wiki/stream", methods=["POST"])
 def api_wiki_stream():
-    """以 NDJSON 逐条推送 LLM Wiki 的真实进度，最后推送完整结果。"""
+    """以 NDJSON 逐条推送 LLM Wiki 的真实进度，最后推送完整结果（engine 选择同 /api/wiki）。"""
     body = request.get_json(force=True)
     query = (body.get("query") or "").strip()
     if not query:
@@ -509,20 +554,44 @@ def api_wiki_stream():
     engine, error = _requested_engine(body)
     if error:
         return error
-    agent = KBWikiAgent(engine)
+    wiki_engine = _wiki_engine_name(body)
+    if wiki_engine is None:
+        return jsonify({"error": "engine 只支持 navigator / legacy"}), 400
+    if wiki_engine == "legacy":
+        agent = KBWikiAgent(engine)
 
-    def generate():
-        try:
-            for event in agent.run_events(
-                query=query,
-                max_rounds=int(body.get("max_rounds") or WIKI_MAX_ROUNDS),
-                pages_per_round=int(body.get("pages_per_round") or WIKI_PAGES_PER_ROUND),
-                max_pages=int(body.get("max_pages") or WIKI_MAX_PAGES),
-                max_hops=int(body.get("max_hops") or WIKI_MAX_HOPS),
-            ):
-                yield json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n"
-        except Exception as exc:
-            yield json.dumps({"type": "error", "message": str(exc)}, ensure_ascii=False) + "\n"
+        def generate():
+            try:
+                for event in agent.run_events(
+                    query=query,
+                    max_rounds=int(body.get("max_rounds") or WIKI_MAX_ROUNDS),
+                    pages_per_round=int(body.get("pages_per_round") or WIKI_PAGES_PER_ROUND),
+                    max_pages=int(body.get("max_pages") or WIKI_MAX_PAGES),
+                    max_hops=int(body.get("max_hops") or WIKI_MAX_HOPS),
+                ):
+                    yield json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n"
+            except Exception as exc:
+                yield json.dumps({"type": "error", "message": str(exc)}, ensure_ascii=False) + "\n"
+    else:
+        # navigator 管道不是生成器：按「粗筛 -> 导航/取证/作答 -> 结果」三段推粗粒度进度。
+        def generate():
+            def _emit(event):
+                return json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n"
+
+            try:
+                yield _emit({"type": "progress", "stage": "起始页粗筛",
+                             "detail": "WikiSearch 文件级命中映射为页面候选", "status": "active"})
+                yield _emit({"type": "progress", "stage": "多跳导航与取证",
+                             "detail": "决策模型逐跳选页/读页，取原始笔记正文作答", "status": "active"})
+                result, err = _navigator_result(query, engine, body)
+                if err:
+                    yield _emit({"type": "error", "message": err.get("error", "navigator 失败")})
+                    return
+                yield _emit({"type": "progress", "stage": "检索完成",
+                             "detail": result.get("stop_reason", ""), "status": "done"})
+                yield _emit({"type": "result", "data": result})
+            except Exception as exc:
+                yield json.dumps({"type": "error", "message": str(exc)}, ensure_ascii=False) + "\n"
 
     response = Response(stream_with_context(generate()), mimetype="application/x-ndjson")
     response.headers["Cache-Control"] = "no-cache, no-transform"

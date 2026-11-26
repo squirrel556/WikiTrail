@@ -184,3 +184,20 @@ def test_evidence_never_contains_definition(tmp_path):
         assert "加权聚合" not in (ev.get("text") or "")
         assert ev.get("rel_path")
         assert "start_line" in ev and "end_line" in ev
+
+
+def test_get_probability_reads_real_noul_wire_key():
+    """回归：真实接口 noul 题的概率在 noul 字段（2026-11-26 实测），不是 probability。
+
+    旧读法把它当 0，导致「证据足够概率 0.88」被误判成 0 而走降级。
+    """
+    from kb_retrieval.navigator import _get_probability
+
+    assert _get_probability({"type": "noul", "noul": 0.8838}) == 0.8838
+    assert _get_probability({"type": "noul", "noul": 0.0885}) == 0.0885
+    # 兼容旧契约测试的 probability 形状
+    assert _get_probability({"probability": 0.9}) == 0.9
+    # 缺键/坏值按 0：调用方走降级，不误判“证据足够”
+    assert _get_probability({}) == 0.0
+    assert _get_probability({"noul": "bad"}) == 0.0
+    assert _get_probability(None) == 0.0

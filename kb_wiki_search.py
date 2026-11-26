@@ -12,12 +12,14 @@
 #   综合分 = (文本权重 x 命中类型基础分 x 问题词覆盖率 + 向量权重 x 余弦) x 通道衰减
 #   同片段多通道命中取各通道最大值、不叠加；来源一旦有「直接命中」就不降级。
 
+import json
 import sqlite3
 from pathlib import Path
 
 import jieba
 
 from kb_config import DB_PATH
+from kb_ingest.index_table import DEFAULT_DB as WIKI_INDEX_DB
 
 # TERM_STOPWORDS：问题里高频但无区分度的词，参与打分只会把泛泛的页面顶上来。
 TERM_STOPWORDS = {
@@ -289,3 +291,112 @@ class WikiSearch:
             if len(out) >= limit:
                 break
         return out
+
+
+# ============== 起始页候选（T28：navigator 的默认粗筛）==============
+
+def _norm_rel(path) -> str:
+    """把 sources 里的 Windows 反斜杠路径归一成与检索结果一致的正斜杠形式。"""
+    return str(path or "").replace("\\", "/")
+
+
+def _decode_sources(value) -> list:
+    """pages.sources 容错解码（JSON 字符串或已是 list 都接受）。"""
+    if isinstance(value, list):
+        return value
+    if isinstance(value, str):
+        try:
+            loaded = json.loads(value)
+            return loaded if isinstance(loaded, list) else []
+        except (TypeError, ValueError):
+            return []
+    return []
+
+
+def _stem_without_volume(rel: str) -> str:
+    """剥掉知识页分卷后缀（…-6a0a7a·01.md 的 ·01），回到原始笔记的文件名主干。"""
+    stem = Path(rel).stem
+    if "·" in stem and stem.rsplit("·", 1)[-1].isdigit():
+        return stem.rsplit("·", 1)[0]
+    return stem
+
+
+def page_candidates(query: str, db_path=None, search_db=None, limit: int = 10) -> list:
+    """起始页候选：把 WikiSearch 的文件级命中映射为导航页面（canonical 级）。
+
+    这是 navigator 的默认粗筛（T28 接线第 2 点），两份起始页候选从此收敛为一份：
+      1. 直接命中 —— 命中文件是概念/实体页（_wiki/概念|实体/xxx.md），
+         canonical = 文件名去扩展名（即 pages 表里的正名）；
+      2. 反向命中 —— 命中的是原始笔记或其分卷知识页（…·01.md 剥后缀回到笔记），
+         反查 pages.sources 引用该笔记的页面。
+    全程只查索引库与检索器，零模型调用。返回形状对齐 navigator 的
+    retrieve() 契约：[{canonical, page_path, page_type, definition, via}]，
+    definition 供起始页选择题的 criteria 使用。
+
+    两个库各司其职（解耦边界，不共享连接）：
+      db_path  —— Wiki 索引库（pages 表：正名/出边/sources），默认 kb_wiki/index.db；
+      search_db —— 文件级检索库（chunks_fts/files 等），默认 kb_config.DB_PATH。
+    """
+    db = db_path or WIKI_INDEX_DB
+    conn = sqlite3.connect(str(db))
+    conn.row_factory = sqlite3.Row
+    try:
+        page_rows = {
+            row["canonical"]: row
+            for row in conn.execute(
+                "SELECT canonical, page_path, page_type, definition, sources FROM pages"
+            )
+        }
+    finally:
+        conn.close()
+
+    # 反向索引：笔记路径/文件名 -> 引用它的页面正名（sources 用反斜杠，先归一）
+    note_to_pages: dict = {}
+    basename_to_pages: dict = {}
+    for canonical, row in page_rows.items():
+        for src in _decode_sources(row["sources"]):
+            if not isinstance(src, str):
+                continue
+            rel = _norm_rel(src)
+            if not rel:
+                continue
+            for key, bucket in ((rel, note_to_pages), (Path(rel).name, basename_to_pages)):
+                bucket.setdefault(key, [])
+                if canonical not in bucket[key]:
+                    bucket[key].append(canonical)
+
+    out, seen = [], set()
+
+    def _add(canonical: str, via: str) -> None:
+        row = page_rows.get(canonical)
+        if row is None or canonical in seen:
+            return
+        seen.add(canonical)
+        out.append({
+            "canonical": canonical,
+            "page_path": row["page_path"] or canonical,
+            "page_type": row["page_type"] or "",
+            "definition": row["definition"] or "",
+            "via": via,
+        })
+
+    searcher = WikiSearch(search_db) if search_db is not None else WikiSearch()
+    for hit in searcher.retrieve(query, limit=max(limit * 3, 12)):
+        if len(out) >= limit:
+            break
+        rel = _norm_rel(hit.get("rel_path") or "")
+        if rel.startswith("_wiki/概念/") or rel.startswith("_wiki/实体/"):
+            _add(Path(rel).stem, "直接命中")
+            continue
+        # 原始笔记或其分卷知识页：剥掉 ·NN 后缀回到笔记，再反查引用它的页面
+        # （一篇高频笔记可能被几十个页面引用，逐页 _add 前先检查上限，避免单条命中炸破 limit）
+        basename = _stem_without_volume(rel) + ".md"
+        for canonical in basename_to_pages.get(basename, []):
+            if len(out) >= limit:
+                break
+            _add(canonical, "笔记反向")
+        for canonical in note_to_pages.get(rel, []):
+            if len(out) >= limit:
+                break
+            _add(canonical, "笔记反向")
+    return out
