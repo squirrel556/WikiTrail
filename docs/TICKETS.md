@@ -1413,9 +1413,9 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 
 ---
 
-## T29 · 真模型验收门（🔶 进行中 2026-11-26，V2 整改第 13 票）
+## T29 · 真模型验收门（✅ 已完成 2026-11-26，V2 整改第 13 票）
 
-> 票源：`docs/WIKI-LINE-REFACTOR-V2.md` T29（融合前置条件，五门全达标才开融合票）。**四门已用真模型实测通过，第五门（对照）被 DeepSeek 402 欠费卡住**——决策侧验收已完成，作答侧待充值。
+> 票源：`docs/WIKI-LINE-REFACTOR-V2.md` T29（融合前置条件，五门全达标才开融合票）。**五门全部实测通过**——决策侧 lingdt 真跑；作答侧因 DeepSeek 官方 API 402 欠费，经用户提供的替代端点（qtstiai 网关，`HZTELE/Deepseek-v4.1-flash-1017`）真跑，2026-11-26 收口。
 
 | 门 | 状态 | 实测 |
 |---|---|---|
@@ -1423,7 +1423,7 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 | 真模型导航：起始页 ≥80% / 跳数 ≤3 / 收敛 ≥60% | ✅ | 5/5（100%）/ 平均 1 跳 / 5/5（100%）；决策 lingdt-decision-1.1-27b 真跑 A01–A05，5,348 input token、2 次调用/题、2.38s/题。**全量 36 题复测：起始页 89.3% / 0.81 跳 / 收敛 63.9%（库内口径 23/28 = 82.1%）**，31,730 input token、63 次调用、1.69s/题 |
 | 路径可解释：每问 trace 完整 + 人工抽查 | ✅ | 5 问 trace 全部 7 段（入口→起始页粗筛→起始页选择→第 1 跳→证据材料化→引用证据→停止原因） |
 | 证据红线：evidence 无 definition 正文 + 行号可反查 | ✅ | 6/6 条证据 source=raw_note，行号范围与真实文件逐一吻合（1-392 / 1-331 / 1-337 / 1-263，均为文件全长），内容开头是采集 frontmatter（非 LLM definition） |
-| 对照：navigator ≥ legacy 引用正确率 | ⏳ | **被 DeepSeek 402 卡住**（两引擎都要真作答）；充值后执行 |
+| 对照：navigator ≥ legacy 引用正确率 | ✅ | **navigator 0.5972 vs legacy 0.0841**（同 36 题同作答模型；作答卷面 0.9348 vs 0.1165；逐题 22 胜 / 1 负 / 13 平；invalid_citation_rate 双零；总 token -58%、耗时 -53%）|
 
 **人工抽查记录（2026-11-26）**：
 - 起始页选择 5 问全部命中正名页（大语言模型×2 / RAG / Skill / Embedding）。
@@ -1442,7 +1442,16 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 
 **对照跑时的结构性注意事项（充值后必读）**：navigator 当前材料化是整篇笔记一条证据（392/331/337/263 行），answerer prompt text_limit=600 只见笔记开头——citation 指标会被这个结构性因素压制（T28 已记录的已知局限）。对照结论若 navigator 引用正确率低于 legacy，先查此因素再下结论；证据分段/窗口化是 T29 拿到数据后的第一优化候选。
 
-**第五门执行计划（充值后）**：`--engine navigator --limit 5` 重跑（决策成本约 5.4k input token）→ 36 题全量 → `--engine legacy` 同题集 → 引用正确率对照 → trace 抽样人工复查 ≥3 问 → 全达标后开融合票 / 启动 T30。
+**第五门执行计划（充值后，已按此执行完毕）**：`--engine navigator --limit 5` 重跑 → 36 题全量 → `--engine legacy` 同题集 → 引用正确率对照 → trace 抽样人工复查 ≥3 问。
+
+**第五门执行记录（2026-11-26）**：DeepSeek 官方 API 402 未解，用户提供替代端点 `https://www.qtstiai.com/api/v1`（模型 `HZTELE/Deepseek-v4.1-flash-1017`，OpenAI 兼容网关）。两个接入事实：①网关要求模型名带「服务商编码/」前缀（裸 `Deepseek-v4.1-flash-1017` 报 400，可用服务商 bailian / HZTELE / GZSJB）；②该模型是推理模型——思考走 `reasoning_content`、正文走 `content`，max_tokens 预算必须覆盖推理（max_tokens=20 时正文为空）。配置写入 `kb_settings.json` 的 `llm_api_key / llm_base_url / llm_model`（该文件 gitignored，key 不入库；解析优先级=环境变量 > kb_settings.json > 旧 Electron 设置）。
+- **navigator 5 题重跑**：A01–A05 全命中、1 跳、证据足够；citation_accuracy 1.0、self_consistent 1.0、invalid 0.0；决策 5,348 + 作答 5,034 token。报告 `data/eval_report_v2_nav5_r2.json`。
+- **navigator 36 题全量**：aggregate citation_accuracy **0.5972** / self_consistent 0.6111 / invalid 0.0；决策 31,730 + 作答 21,679 token、3.69s/题。作答卷面（23 个有作答题）citation_accuracy **0.9348** / self_consistent 0.9565 / invalid 0.0。报告 `data/eval_report_v2_navigator36_r2.json`。
+- **legacy 36 题同题**：citation_accuracy **0.0841**（作答卷面 0.1165）、decision_hit 0.167、self_consistent 0.6944、invalid 0.0；决策 57,584 + 作答 69,936 token、7.81s/题。报告 `data/eval_report_v2_legacy36.json`。
+- **对照结论（第五门 ✅，T29 五门全过）**：navigator 引用正确率 0.5972 vs 0.0841（7.1 倍）；逐题 navigator 胜 22 / 负 1（A06）/ 平 13；invalid_citation_rate 双零；总 token 53.4k vs 127.5k（-58%）；平均耗时 3.69s vs 7.81s（-53%）。
+- **trace 抽查（3 问，本轮）**：A02——起始页对、证据在（69d38a）、作答模型如实指出笔记开头 600 字无「大模型」定义 → 零引用：`text_limit` 600 + 整篇证据的结构性压制活例（与上文预判一致）；该题 5 题跑 1.0、36 题跑 0.0，temperature 0.3 的作答非确定性。A06——起始页选 Memory，候选池覆盖问题（已知归因）。B08——2 个引用 1 个映射 gold（0.5）。加早前 5 问全 trace 复查，抽查要求（≥3 问）满足。
+- **口径注意**：两引擎同题集、同作答模型——引擎间对照公平；但与 T0 冻结基线（deepseek-flash 作答、另一套用例集）绝对值不可比。legacy 在本题集 decision_hit 0.167 远低于其 T0 冻结数字，属口径差异，第五门只取引擎间相对结论。
+- **T29 达成解锁**：融合票（按用户既定方向：两线各自稳定后由用户主导双路并行检索+融合）与 T30（kb_wiki 退役，先迁可迁函数）可启动。A02/B08 暴露的优化项（证据分段/窗口化、q1 校准、alias 精确命中通道）排在 T29 判定之后，按 V2 红线不提前。
 
 ---
 
