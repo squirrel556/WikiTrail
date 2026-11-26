@@ -184,3 +184,37 @@ def test_probability_written_as_percentage_is_rejected():
     valid, problems = validate_answers(questions, {"q1": {"type": "noul", "noul": 85}})
     assert "q1" not in valid
     assert problems
+
+
+# ---------------- W9：单次请求问题数上限（唯一定义） ----------------
+
+def test_max_questions_per_request_settled():
+    """W9 定数 32：官方文档口径；2026-11-26 直连实测 17/32 过、33 拒（questions_too_many）。"""
+    from kb_core.decision import provider as provider_mod
+    from kb_retrieval import terms
+
+    assert provider_mod.MAX_QUESTIONS_PER_REQUEST == 32
+    # terms 引用的是同一个常量对象，不是本地复制的数字
+    assert terms.MAX_QUESTIONS_PER_REQUEST is provider_mod.MAX_QUESTIONS_PER_REQUEST
+    # 旧名必须消失：本地数字一旦回来就会重新出现第二个真相源
+    assert not hasattr(terms, "MAX_QUESTIONS_PER_CALL")
+
+
+def test_check_request_rejects_more_than_max_questions():
+    """超过 32 个问题在本地就报，不要等到服务端 400 才发现。"""
+    from kb_core.decision.provider import (
+        MAX_QUESTIONS_PER_REQUEST,
+        MULTI_CHOICE,
+        check_request,
+    )
+
+    def make_questions(n):
+        return {
+            f"q{i}": {"type": MULTI_CHOICE, "instructions": "从候选里选一个。",
+                      "criteria": {"a": "甲", "b": "乙"}}
+            for i in range(n)
+        }
+
+    check_request({}, make_questions(MAX_QUESTIONS_PER_REQUEST))  # 恰好 32 问：形状合法
+    with pytest.raises(DecisionError, match="32 个问题"):
+        check_request({}, make_questions(MAX_QUESTIONS_PER_REQUEST + 1))

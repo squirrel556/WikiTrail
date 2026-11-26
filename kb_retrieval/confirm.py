@@ -41,8 +41,10 @@ EXACT_SCORE = 1.0
 
 # 交给决策模型的最多候选数。E6 要求"最多选 10 个"，这里给的候选池稍大，
 # 让模型有得挑；它选出来的再截到 max_select。
-# 2026-11-25 查官方文档更正：choice 选项上限是 **1~255 个**（不是 2~20，此前注释写错了），
-# 单次请求最多 16 个问题、state 序列化后 ≤65536 token；choice 与 multi-choice 都会回
+# 2026-11-25 查官方文档更正：choice 选项上限是 **1~255 个**（不是 2~20，此前注释写错了）；
+# 2026-11-26 W9 实测收口：单次请求最多 **32 个问题**（17/32 过、33 拒 questions_too_many，
+# 旧注释的 16 系误记，唯一定义在 kb_core.decision.provider.MAX_QUESTIONS_PER_REQUEST）、
+# state 序列化后 ≤65536 token；choice 与 multi-choice 都会回
 # probabilities（每个选项一个概率）和 confidence。所以 20 不是接口上限，是**判断质量**的选择：
 # 实测候选一多模型就开始按字面相似度抽签，20 个左右最稳（正确答案 B02/B04 都在前 2 名）。
 DEFAULT_CANDIDATES = 20

@@ -25,6 +25,7 @@ import json
 from dataclasses import dataclass, field
 
 from kb_core.decision.fallback import switch_note as _switch_note
+from kb_core.decision.provider import MAX_QUESTIONS_PER_REQUEST, MULTI_CHOICE
 from kb_ingest.candidates import extract_terms as extract_nouns
 from kb_ingest.index_table import DEFAULT_DB, connect, lookup
 from kb_retrieval import vectors
@@ -43,8 +44,8 @@ SCORE_TERM_VECTOR = 0.6
 
 # 全库精筛时每批多少个选项：决策模型 choice 类题型安全上限 20（SPEC 11.2.1 实测）。
 ENTITY_BATCH = 20
-# 官方接口单次请求最多 16 个问题（阿里云「决策模型 API」限制）；整库 223 页 = 12 批，一次发完。
-MAX_QUESTIONS_PER_CALL = 16
+# 单次请求最多打包几个问题：引用决策层唯一定义 MAX_QUESTIONS_PER_REQUEST
+# （W9 定数 32，证据链见 kb_core.decision.provider 常量注释）；整库 223 页 = 12 批，一次发完。
 
 # 精筛时最多选几页。
 DEFAULT_MAX_SELECT = 10
@@ -358,14 +359,13 @@ def refine_all_entities(
     usage = {"input_tokens": 0, "output_tokens": 0}
     provider_name = getattr(provider, "name", "")
 
-    from kb_core.decision.provider import MULTI_CHOICE
-
-    # 一批 20 个选项，但**不逐批发请求**：官方接口单次最多 16 个问题，
-    # 把 12 批当成同一次请求里的 12 个问题，state 只传一遍。
+    # 一批 20 个选项，但**不逐批发请求**：官方接口单次最多 32 个问题
+    # （MAX_QUESTIONS_PER_REQUEST，W9 实测定数），把 12 批当成同一次请求里的
+    # 12 个问题，state 只传一遍。
     # 2026-11-25 实测（223 页 / 12 批 / 同一 state）：逐批 6.34 秒、合一 1.36 秒，
     # input_tokens 都是 10,745，选中的页逐项一致。所以只影响延迟，不影响判断。
-    groups = [batches[i:i + MAX_QUESTIONS_PER_CALL]
-              for i in range(0, len(batches), MAX_QUESTIONS_PER_CALL)]
+    groups = [batches[i:i + MAX_QUESTIONS_PER_REQUEST]
+              for i in range(0, len(batches), MAX_QUESTIONS_PER_REQUEST)]
 
     done = 0
     for g, group in enumerate(groups, 1):

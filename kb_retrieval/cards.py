@@ -31,9 +31,9 @@ from kb_core.decision.fallback import switch_note as _switch_note
 # 默认库应对齐 kb_config.DB_PATH（data/kb_index.db），与 kb_answer/kb_query 同源。
 from kb_config import DB_PATH as DEFAULT_DB
 from kb_ingest.index_table import connect
+from kb_core.decision.provider import MAX_QUESTIONS_PER_REQUEST  # W9：问题数上限唯一定义
 from kb_retrieval.terms import (  # 复用同一条题面，避免两处慢慢漂移
     MATCH_INSTRUCTIONS,
-    MAX_QUESTIONS_PER_CALL,
     entity_criteria,
     extract_query_terms,
 )
@@ -262,8 +262,8 @@ def select_cards(
     batches = [pool[i:i + batch] for i in range(0, len(pool), batch)]
     if max_batches is not None:
         batches = batches[:max_batches]
-    groups = [batches[i:i + MAX_QUESTIONS_PER_CALL]
-              for i in range(0, len(batches), MAX_QUESTIONS_PER_CALL)]
+    groups = [batches[i:i + MAX_QUESTIONS_PER_REQUEST]
+              for i in range(0, len(batches), MAX_QUESTIONS_PER_REQUEST)]
 
     picked: list[tuple[float, Card]] = []
     usage = {"input_tokens": 0, "output_tokens": 0}

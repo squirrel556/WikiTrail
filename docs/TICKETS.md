@@ -1340,6 +1340,30 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 
 ---
 
+## W9 · 决策接口问题数上限定数 32（✅ 已完成 2026-11-26，V2 整改第 10 票）
+
+> 票源：docs/WIKI-LINE-REFACTOR-V2.md §W9——「kb_retrieval/terms.py:46 的 16 与 T1B 文档的 32 矛盾。查 LingDT 官方文档定死一个数，写进 kb_core/decision/provider.py 常量区，terms.py 引用同一个常量。」
+
+**定数证据链（官方文档 + 2026-11-26 直连实测收口）**：
+- 官方文档（蚂蚁 DTMaaS https://maas.antdigital.com/docs/lingdt-decision-api-guide）是 SPA，web_fetch 只回 1484 字符 JS 壳，正文拿不到 → 改用直连 /v1/systemone 探针定数（lingdt-decision-1.1-27b，每题 2 个小选项的 multi-choice，state 一句话）：
+  - **17 题 → OK**（返回 17 个答案，input 765 token）——**16 被证伪**（terms.py:46 / confirm.py:45 / TICKETS T22 段引用的「单次最多 16 个问题」是误记，且归属写错：接口是蚂蚁 antdigital，不是阿里云）；
+  - **32 题 → OK**（返回 32 个答案，input 1440 token）；
+  - **33 题 → HTTP 400** `{"errorCode":1,"errorDesc":"invalid_request:questions_too_many"}`。
+  - 结论：上限恰为 **32**，与 kb_wiki.py:41 基线注释（引官方文档）一致，定为唯一权威值。
+
+**改动**：
+- **kb_core/decision/provider.py**：常量区新增 `MAX_QUESTIONS_PER_REQUEST = 32`（注释带上面整条证据链）；check_request 新增本地护栏——questions > 32 直接抛 DecisionError（提示 questions_too_many、必须分批）；两个 adapter（systemone / openai_compat）都经 check_request，超限在本地就报，不烧一次服务端 400。
+- **kb_retrieval/terms.py**：删本地 `MAX_QUESTIONS_PER_CALL = 16`（第二个真相源），顶层 `from kb_core.decision.provider import MAX_QUESTIONS_PER_REQUEST, MULTI_CHOICE`（原函数内懒 import 顺势上移）；refine_all_entities 的分组切片改引用常量。
+- **kb_retrieval/cards.py**：select_cards 的分组切片同样改引用 provider 常量（原从 terms 转手 import 的 MAX_QUESTIONS_PER_CALL 一并移除）。
+- **kb_retrieval/confirm.py**：:44-45 注释「单次请求最多 16 个问题」更正为 32 并注明证据（仅注释，无行为）。
+- **不动**：kb_wiki.py:41（T30 红线：退役期间不改对照基线）、TICKETS.md T22 段（历史记录）、SPEC 11.2.1（历史实测记录）。
+
+**行为影响**：当前库零变化——223 页 = 12 批 ≤ 32，terms 与 cards 的打包都不变；只有 320 页以上的库会少拆请求。定数的意义在上限以内尽量打包（2026-11-25 实测：合一 1.36 秒 vs 逐批 6.34 秒，判断一致）。
+
+**测试**：pytest **394 passed**（392 基线 + 2：test_provider.py——①MAX_QUESTIONS_PER_REQUEST==32 且 terms 引用同一常量对象、旧名 MAX_QUESTIONS_PER_CALL 必须消失（防本地数字回潮）；②check_request 恰 32 问形状合法、33 问抛「32 个问题」）。test_terms.py 同步改 2 条（400 实体 → 700 实体：35 批 > 32 问 → 2 次调用（32+3）；第 2 次失败降级保留 32 页）。
+
+---
+
 ## 建议节奏
 
 | 阶段 | Tickets | 产出 |

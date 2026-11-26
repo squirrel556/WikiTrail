@@ -36,6 +36,15 @@ SCORE = "score"
 # 支持的题型集合：adapter 用它做入参自检，避免调用方传了拼错的题型后静默失败
 SUPPORTED_TYPES = frozenset({CHOICE, MULTI_CHOICE, NOUL, SCORE})
 
+# 单次决策请求最多能带几个问题（W9 定数）。
+# 出处：蚂蚁 DTMaaS 官方文档（lingdt-decision-api-guide）写 32；旧代码里另有
+# 16 的说法（terms/confirm/TICKETS 曾多处引用），2026-11-26 直连 /v1/systemone
+# 实测收口：17 题通过、32 题通过（返回 32 个答案）、33 题被拒
+# （HTTP 400 invalid_request:questions_too_many）——16 被证伪，32 与官方文档一致，
+# 定为唯一权威值。所有打包多问题的调用方（terms 全库精筛、cards 卡片选择）
+# 必须引用本常量，不许再写本地数字。
+MAX_QUESTIONS_PER_REQUEST = 32
+
 
 class DecisionError(RuntimeError):
     """决策调用失败（网络、鉴权、业务错误码、答案不合规都算）。
@@ -109,6 +118,10 @@ def check_request(state: dict, questions: dict) -> None:
     """入参自检：题型拼错、criteria 为空这类问题在这里就报，不要等到模型返回才失败。"""
     if not isinstance(questions, dict) or not questions:
         raise DecisionError("决策请求里没有问题（questions 为空）")
+    if len(questions) > MAX_QUESTIONS_PER_REQUEST:
+        raise DecisionError(
+            f"一次决策请求最多 {MAX_QUESTIONS_PER_REQUEST} 个问题，"
+            f"本次 {len(questions)} 个（服务端会拒：questions_too_many），必须先分批")
     for qid, q in questions.items():
         if not isinstance(q, dict):
             raise DecisionError(f"问题 {qid} 不是字典")

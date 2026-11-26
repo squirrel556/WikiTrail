@@ -172,12 +172,12 @@ def test_refine_packs_batches_into_one_request():
 
 
 def test_refine_splits_when_batches_exceed_question_cap():
-    # 400 个实体 = 20 批 > 单次 16 问上限 → 两次调用（16 + 4）。
+    # 700 个实体 = 35 批 > 单次 32 问上限（W9 定数）→ 两次调用（32 + 3）。
     provider = _FakeProvider(answer="p0")
-    got = terms.refine_all_entities("随便问", provider=provider, entities=_entities(400),
+    got = terms.refine_all_entities("随便问", provider=provider, entities=_entities(700),
                                     max_select=50)
     assert len(provider.calls) == 2
-    assert len(got.refs) == 20
+    assert len(got.refs) == 35
 
 
 def test_refine_caps_batches_for_debug():
@@ -188,13 +188,13 @@ def test_refine_caps_batches_for_debug():
 
 
 def test_refine_degrades_when_provider_raises():
-    # 400 个实体 = 2 次调用；第 2 次失败 → 降级但保留第 1 次选出的 16 页。
+    # 700 个实体 = 35 批 > 32 问 → 2 次调用；第 2 次失败 → 降级但保留第 1 次选出的 32 页。
     provider = _FakeProvider(answer="p0", fail_on=2)
-    got = terms.refine_all_entities("随便问", provider=provider, entities=_entities(400),
+    got = terms.refine_all_entities("随便问", provider=provider, entities=_entities(700),
                                     max_select=50)
     assert got.used is True and got.degraded is True
     assert "第 2 次调用决策失败" in got.reason
-    assert len(got.refs) == 16
+    assert len(got.refs) == 32
 
 
 def test_refine_empty_library_does_not_call_model():
