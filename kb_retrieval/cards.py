@@ -14,6 +14,12 @@
 #   terms  —— 小红书那套 pages/alias_index 索引（223 页 wiki 自建的库）
 #   cards  —— 企业库那套 files/links/chunks（原生 RAG 索引，没有 pages 表）
 #   两边都是"先定到少数几个名字，再回原文取证据"，但读的表不同，所以不硬合一个模块。
+#
+# 定位固化（W7，docs/WIKI-LINE-REFACTOR-V2.md §W7）：本模块是**企业库（无拓扑库）
+# 的专用检索路线**。企业库的"卡片页"之间没有双链（索引表 topology 的出链总数=0），
+# 多跳导航（navigator）没有图可走，卡片选择就是它的全部检索形态。kb_web 的
+# /api/wiki 引擎选择按 topology 自动路由：有出链 → navigator，无出链 → cards；
+# 也可以显式传 engine=cards 强制走本层（对照/评测用）。本模块保留不删。
 
 from __future__ import annotations
 

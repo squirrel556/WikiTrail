@@ -32,8 +32,8 @@ from kb_config import DB_PATH, PROJECT_ROOT, VAULT_ROOT
 from kb_wiki_config import WIKI_MAX_HOPS, WIKI_MAX_PAGES, WIKI_MAX_ROUNDS, WIKI_PAGES_PER_ROUND
 from kb_wiki import KBWikiAgent
 from kb_core.config import build_provider, dt_config
-from kb_ingest.index_table import DEFAULT_DB as WIKI_INDEX_DB
-from kb_retrieval import nav_adapter
+from kb_ingest.index_table import DEFAULT_DB as WIKI_INDEX_DB, read_topology
+from kb_retrieval import cards_adapter, nav_adapter
 from kb_library import (create_local_vault, get_job, get_searchable_bases,
                         list_imported_bases, resolve_search_base, start_index_job)
 
@@ -472,9 +472,40 @@ def api_rag():
 
 
 def _wiki_engine_name(body):
-    """T28 引擎选择：默认 navigator（多跳导航）；engine=legacy 保留旧 KBWikiAgent（对照/回退）。"""
-    name = str(body.get("engine") or "navigator").strip().lower()
-    return name if name in ("navigator", "legacy") else None
+    """T28/W7 引擎选择：engine=navigator|legacy|cards；缺省按索引库拓扑自动路由。
+
+    W7 规则（docs/WIKI-LINE-REFACTOR-V2.md §W7）：有拓扑（出链总数 > 0）→
+    navigator（多跳导航）；无拓扑（企业库从没建过 Wiki 线，或卡片页之间没有
+    双链）→ cards（卡片层路线）。显式传 engine 时尊重调用方（对照/评测用）；
+    不认识的名字返回 None，由调用方 400。
+    """
+    raw = str(body.get("engine") or "").strip().lower()
+    if raw:
+        return raw if raw in ("navigator", "legacy", "cards") else None
+    return auto_wiki_engine()
+
+
+def auto_wiki_engine() -> str:
+    """按 Wiki 索引库拓扑自动选引擎（W7）。
+
+    先读建库时写的 topology 表；W7 之前的旧库没有这张表，退回按 pages.links
+    现算出链总数（现有库零行为回归：有出链仍走 navigator）。从没建过 Wiki 线
+    的库（如企业库，连 pages 表都没有）算无拓扑 → cards。
+    """
+    topo = read_topology(WIKI_INDEX_DB)
+    if topo is not None:
+        return "navigator" if (topo.get("out_links_total") or 0) > 0 else "cards"
+    conn = sqlite3.connect(str(WIKI_INDEX_DB))
+    try:
+        row = conn.execute(
+            "SELECT COALESCE(SUM(json_array_length(links)), 0) FROM pages"
+        ).fetchone()
+        out_links = int(row[0] or 0)
+    except sqlite3.OperationalError:  # 无 pages 表：从没建过 Wiki 线（如企业库）
+        out_links = 0
+    finally:
+        conn.close()
+    return "navigator" if out_links > 0 else "cards"
 
 
 def _navigator_result(query, engine, body):
@@ -502,17 +533,44 @@ def _navigator_result(query, engine, body):
     return result, None
 
 
+def _cards_result(query, engine, body):
+    """cards 引擎的共用管道（W7）：选卡 -> 双链反查原始笔记 -> 带行号取证 -> 作答。
+
+    与 _navigator_result 对称：决策 provider 构造失败按错误信封返回；没作答
+    （降级或无证据，answer 为 None）时路由到 RAG 线入口 KBAnswer.ask 补答，
+    回答前注明「没有专门页面」。卡片层读的 files/links/chunks 表在所选库的
+    RAG 索引里（engine.db_path），与 KBAnswer 同一份数据、同一层证据。
+    """
+    try:
+        provider = build_provider()
+    except Exception as exc:
+        return None, {"error": f"决策模型不可用：{exc}"}
+    _pick, result = cards_adapter.run_cards(
+        query=query,
+        provider=provider,
+        db_path=engine.db_path,
+        model_name=(dt_config() or {}).get("model"),
+    )
+    if result.get("answer") is None:
+        rag_result = engine.ask(query)
+        result = nav_adapter.with_rag_fallback(query, result, rag_result)
+    return result, None
+
+
 @app.route("/api/wiki", methods=["POST"])
 def api_wiki():
     """LLM Wiki 入口接口：目录选页 -> 读取正文 -> LingDT 决策按需双链扩展 -> 回答模型作答。
 
     请求 JSON：{query, engine, max_rounds, pages_per_round, max_pages, max_hops}
       query          —— 用户问题（必填）；
-      engine         —— T28 引擎选择：navigator（默认，kb_retrieval.navigator 多跳导航）
-                        或 legacy（旧 KBWikiAgent，对照/回退用，行为与接线前完全一致）；
+      engine         —— T28/W7 引擎选择：navigator（kb_retrieval.navigator 多跳导航）、
+                        legacy（旧 KBWikiAgent，对照/回退用，行为与接线前完全一致）、
+                        cards（卡片层，无拓扑库的专用路线：选卡+双链反查）；
+                        不传时按索引库拓扑自动路由（有出链→navigator，无→cards）；
       其余四项为流程上限覆盖项（可省略，默认取 kb_config 的 WIKI_* 常量，
       含义见《知识库检索系统-使用文档.md》「上限默认值与调整方法」；
-      navigator 模式只消费 max_pages/max_hops/pages_per_round，max_rounds 忽略）。
+      navigator 模式只消费 max_pages/max_hops/pages_per_round，max_rounds 忽略；
+      cards 模式不消费这四项）。
     返回 JSON：两种引擎共用同一响应形状（目录解析状态、每轮选页/读页/扩展溯源、
       每轮充分性判断、停止原因、完整性标注、证据、回答、检索轨迹、决策 API 调用日志）。
     说明：本接口会调用 LingDT 决策 API 与 DeepSeek 回答模型（密钥读自 Electron 应用设置文件，
@@ -527,7 +585,7 @@ def api_wiki():
         return error
     wiki_engine = _wiki_engine_name(body)
     if wiki_engine is None:
-        return jsonify({"error": "engine 只支持 navigator / legacy"}), 400
+        return jsonify({"error": "engine 只支持 navigator / legacy / cards"}), 400
     if wiki_engine == "legacy":
         agent = KBWikiAgent(engine)
         result = agent.run(
@@ -537,6 +595,11 @@ def api_wiki():
             max_pages=int(body.get("max_pages") or WIKI_MAX_PAGES),
             max_hops=int(body.get("max_hops") or WIKI_MAX_HOPS),
         )
+        return jsonify(result)
+    if wiki_engine == "cards":
+        result, err = _cards_result(query, engine, body)
+        if err:
+            return jsonify(err), 502
         return jsonify(result)
     result, err = _navigator_result(query, engine, body)
     if err:
@@ -556,8 +619,29 @@ def api_wiki_stream():
         return error
     wiki_engine = _wiki_engine_name(body)
     if wiki_engine is None:
-        return jsonify({"error": "engine 只支持 navigator / legacy"}), 400
-    if wiki_engine == "legacy":
+        return jsonify({"error": "engine 只支持 navigator / legacy / cards"}), 400
+    if wiki_engine == "cards":
+        # cards 管道同 navigator 不是生成器：按「选卡 -> 反查取证/作答 -> 结果」三段推。
+        def generate():
+            def _emit(event):
+                return json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n"
+
+            try:
+                yield _emit({"type": "progress", "stage": "卡片选择",
+                             "detail": "决策模型在卡片池里挑用户问的实体/概念", "status": "active"})
+                yield _emit({"type": "progress", "stage": "反查取证与作答",
+                             "detail": "顺双链反查原始笔记，取带行号原文作答", "status": "active"})
+                result, err = _cards_result(query, engine, body)
+                if err:
+                    yield _emit({"type": "error", "message": err.get("error", "cards 失败")})
+                    return
+                yield _emit({"type": "progress", "stage": "检索完成",
+                             "detail": result.get("stop_reason", ""), "status": "done"})
+                yield _emit({"type": "result", "data": result})
+            except Exception as exc:
+                yield json.dumps({"type": "error", "message": str(exc)},
+                                 ensure_ascii=False) + "\n"
+    elif wiki_engine == "legacy":
         agent = KBWikiAgent(engine)
 
         def generate():

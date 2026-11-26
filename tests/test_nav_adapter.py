@@ -285,8 +285,21 @@ class _StubNavState:
         self.degraded = degraded
 
 
-def _patch_web(monkeypatch, run_navigator_fn, engine_obj):
+def _patch_web(monkeypatch, run_navigator_fn, engine_obj, wiki_db=None):
     import kb_web
+    if wiki_db is None:
+        # W7：缺省 engine 走拓扑自动路由；给个「有出链」的库，默认引擎仍是 navigator。
+        import pathlib
+        import tempfile
+
+        d = pathlib.Path(tempfile.mkdtemp())
+        wiki_db = d / "wiki.db"
+        conn = sqlite3.connect(wiki_db)
+        conn.execute("CREATE TABLE pages (canonical TEXT PRIMARY KEY, links TEXT)")
+        conn.execute("INSERT INTO pages VALUES ('甲', ?)", (json.dumps(["乙"]),))
+        conn.commit()
+        conn.close()
+    monkeypatch.setattr(kb_web, "WIKI_INDEX_DB", wiki_db)
     monkeypatch.setattr(kb_web, "get_engine", lambda kb_id="primary": engine_obj)
     monkeypatch.setattr(kb_web, "build_provider", lambda: "fake-provider")
     monkeypatch.setattr(kb_web, "dt_config", lambda: {"model": "fake-model"})
@@ -395,3 +408,166 @@ def test_web_wiki_stream_navigator(tmp_path, monkeypatch):
     assert events[0]["type"] == "progress" and events[0]["stage"] == "起始页粗筛"
     assert events[-1]["type"] == "result"
     assert events[-1]["data"]["mode"] == "wiki"
+
+
+# ---------- W7：拓扑自动路由（auto_wiki_engine）+ cards 引擎分支 ----------
+
+def _topo_db(tmp_path, out_links):
+    db = tmp_path / ("topo" + str(out_links) + ".db")
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE topology (key TEXT PRIMARY KEY, value REAL NOT NULL)")
+    conn.execute("INSERT INTO topology VALUES ('pages_total', 3)")
+    conn.execute("INSERT INTO topology VALUES ('pages_with_bodies_ratio', 0.5)")
+    conn.execute("INSERT INTO topology VALUES ('out_links_total', ?)", (float(out_links),))
+    conn.commit()
+    conn.close()
+    return db
+
+
+def test_auto_wiki_engine_reads_topology(tmp_path, monkeypatch):
+    """W7：有 topology 表按表路由——出链>0 → navigator，出链=0 → cards。"""
+    import kb_web
+    monkeypatch.setattr(kb_web, "WIKI_INDEX_DB", _topo_db(tmp_path, 5))
+    assert kb_web.auto_wiki_engine() == "navigator"
+    monkeypatch.setattr(kb_web, "WIKI_INDEX_DB", _topo_db(tmp_path, 0))
+    assert kb_web.auto_wiki_engine() == "cards"
+
+
+def test_auto_wiki_engine_legacy_db_uses_pages_links(tmp_path, monkeypatch):
+    """W7 之前的旧库没有 topology 表：按 pages.links 现算出链（零行为回归）。"""
+    import kb_web
+    db = tmp_path / "old.db"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE pages (canonical TEXT PRIMARY KEY, links TEXT)")
+    conn.execute("INSERT INTO pages VALUES ('甲', ?)", (json.dumps(["乙"]),))
+    conn.execute("INSERT INTO pages VALUES ('乙', '[]')")
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(kb_web, "WIKI_INDEX_DB", db)
+    assert kb_web.auto_wiki_engine() == "navigator"
+    conn = sqlite3.connect(db)
+    conn.execute("UPDATE pages SET links = '[]'")
+    conn.commit()
+    conn.close()
+    assert kb_web.auto_wiki_engine() == "cards"
+
+
+def test_auto_wiki_engine_no_pages_table_is_cards(tmp_path, monkeypatch):
+    """从没建过 Wiki 线的库（企业库只有 files/links/chunks，没有 pages）→ cards。"""
+    import kb_web
+    db = tmp_path / "enterprise.db"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE files (id INTEGER PRIMARY KEY, rel_path TEXT)")
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(kb_web, "WIKI_INDEX_DB", db)
+    assert kb_web.auto_wiki_engine() == "cards"
+
+
+def _patch_cards_web(monkeypatch, engine_obj, run_cards_fn, wiki_db):
+    import kb_web
+    monkeypatch.setattr(kb_web, "WIKI_INDEX_DB", wiki_db)
+    monkeypatch.setattr(kb_web, "get_engine", lambda kb_id="primary": engine_obj)
+    monkeypatch.setattr(kb_web, "build_provider", lambda: "fake-provider")
+    monkeypatch.setattr(kb_web, "dt_config", lambda: {"model": "fake-model"})
+    monkeypatch.setattr(kb_web.cards_adapter, "run_cards", run_cards_fn)
+    return kb_web.app.test_client()
+
+
+def test_web_wiki_cards_engine_explicit(tmp_path, monkeypatch):
+    """engine=cards：走 cards_adapter.run_cards，卡片层读所选库的 RAG 索引。"""
+    captured = {}
+
+    class _Engine:
+        db_path = str(tmp_path / "rag.db")
+
+        def ask(self, query):
+            raise AssertionError("已作答不应触发 RAG 兜底")
+
+    def fake_run_cards(query, *, provider, db_path, model_name=None, **kwargs):
+        captured.update(query=query, provider=provider, db_path=db_path,
+                        model=model_name)
+        return None, {"query": query, "mode": "cards", "answer": {"text": "卡片答案"}}
+
+    db = _topo_db(tmp_path, 0)
+    client = _patch_cards_web(monkeypatch, _Engine(), fake_run_cards, db)
+    resp = client.post("/api/wiki", json={"query": "微服务是什么", "engine": "cards"})
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["mode"] == "cards" and data["answer"]["text"] == "卡片答案"
+    assert captured["query"] == "微服务是什么"
+    assert captured["db_path"] == _Engine.db_path
+    assert captured["provider"] == "fake-provider"
+    assert captured["model"] == "fake-model"
+
+
+def test_web_wiki_cards_routes_to_rag_when_unanswered(tmp_path, monkeypatch):
+    """cards 没作答（answer=None：降级或无证据）→ 路由 RAG 线补答，注明没有专门页面。"""
+
+    class _FakeRagEngine:
+        db_path = str(tmp_path / "rag.db")
+
+        def ask(self, query):
+            return {"answer": {"text": "RAG 回答", "citations": []},
+                    "evidence": [{"n": 1, "rel_path": "notes/a.md"}],
+                    "path": {"fused": 2}}
+
+    def fake_run_cards(query, *, provider, db_path, model_name=None, **kwargs):
+        return None, {"query": query, "mode": "cards", "stop_reason": "决策模型不可用",
+                      "directory": {"status": "ok", "recall_source": "卡片选择",
+                                    "fallback_reason": None},
+                      "trace": []}
+
+    db = _topo_db(tmp_path, 0)
+    client = _patch_cards_web(monkeypatch, _FakeRagEngine(), fake_run_cards, db)
+    resp = client.post("/api/wiki", json={"query": "任意问题", "engine": "cards"})
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["answer"]["text"].startswith("没有专门页面，以下来自原文检索")
+    assert data["directory"]["status"] == "回退"
+    assert data["trace"][-1]["stage"] == "降级路由"
+
+
+def test_web_wiki_default_routes_to_cards_without_topology(tmp_path, monkeypatch):
+    """缺省 engine + 无拓扑库（出链=0）→ 自动选 cards（W7 路由规则）。"""
+    captured = {}
+
+    class _Engine:
+        db_path = str(tmp_path / "rag.db")
+
+        def ask(self, query):
+            raise AssertionError("已作答不应触发 RAG 兜底")
+
+    def fake_run_cards(query, *, provider, db_path, model_name=None, **kwargs):
+        captured["db_path"] = db_path
+        return None, {"query": query, "mode": "cards", "answer": {"text": "auto cards"}}
+
+    db = _topo_db(tmp_path, 0)
+    client = _patch_cards_web(monkeypatch, _Engine(), fake_run_cards, db)
+    resp = client.post("/api/wiki", json={"query": "微服务"})
+    assert resp.status_code == 200
+    assert resp.get_json()["mode"] == "cards"
+    assert captured["db_path"] == _Engine.db_path
+
+
+def test_web_wiki_stream_cards(tmp_path, monkeypatch):
+    """流式接口 cards 模式：三段进度 + 最终 result（NDJSON）。"""
+
+    class _Engine:
+        db_path = str(tmp_path / "rag.db")
+
+        def ask(self, query):
+            raise AssertionError("已作答不应触发 RAG 兜底")
+
+    def fake_run_cards(query, *, provider, db_path, model_name=None, **kwargs):
+        return None, {"query": query, "mode": "cards", "stop_reason": "卡片取证完成",
+                      "answer": {"text": "ok"}}
+
+    db = _topo_db(tmp_path, 0)
+    client = _patch_cards_web(monkeypatch, _Engine(), fake_run_cards, db)
+    resp = client.post("/api/wiki/stream", json={"query": "微服务是什么", "engine": "cards"})
+    assert resp.status_code == 200
+    events = [json.loads(line) for line in resp.get_data(as_text=True).splitlines() if line]
+    assert events[0]["type"] == "progress" and events[0]["stage"] == "卡片选择"
+    assert events[-1]["type"] == "result"
+    assert events[-1]["data"]["mode"] == "cards"

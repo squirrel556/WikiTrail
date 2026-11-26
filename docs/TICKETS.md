@@ -1306,6 +1306,24 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 
 ---
 
+## W7 · cards 定位固化 + topology 表 + 引擎拓扑路由（✅ 已完成 2026-11-26，V2 整改第 8 票）
+
+> 票源：docs/WIKI-LINE-REFACTOR-V2.md §W7——「cards.py 模块头写清"企业库（无拓扑）专用路线"；建库时往索引表写 topology；T28 的引擎选择读它：有拓扑 → navigator，无拓扑 → cards。**不是删 cards。**」
+
+**改动**：
+- **kb_ingest/index_table.py**：build_index 新增 topology 表（key/value 两列，全量重建模式 DROP+CREATE）——建库时写三个键：pages_total（页数）、pages_with_bodies_ratio（有综述正文的比例，即 W5 的 summary 列非空数/总页数）、out_links_total（全库出链总数 sum(len(g.links))），同步进 stats；新函数 read_topology(db_path)→dict|None（表不存在返回 None，W7 之前建的旧库走兜底路径）。
+- **kb_retrieval/cards.py**：模块头补「定位固化」段——卡片层是企业库（无拓扑库）的专用路线，/api/wiki 按拓扑自动路由（有出链→navigator，无→cards），可显式 engine=cards，本模块保留不删。
+- **kb_retrieval/cards_adapter.py（新文件）**：cards 管线 → /api/wiki 12 键响应的薄转换层（镜像 nav_adapter：只做形状映射不装业务）。run_cards 一条龙（select_cards 选卡 → evidence_for_cards 双链反查取证 → answerer 作答；ANSWER_MAX_TOKENS=3000 + ANSWER_RETRIES=2，口径对齐 tools/eval_cards.py 实测）；to_cards_response 产出 mode="cards" 的 12 键（rounds=select+answer 两轮、trace=入口/卡片选择/引用证据/取证说明四段、decision_api 键对齐 navigator）；没作答（决策降级或无证据）answer=None，交 kb_web 路由 RAG 补答。
+- **kb_web.py**：_wiki_engine_name 接受 navigator|legacy|cards，缺省走 auto_wiki_engine() 拓扑路由——有 topology 表读 out_links_total；旧库（无表）按 pages.links 现算（零行为回归）；没建过 Wiki 线的库（连 pages 表都没有）算无拓扑 → cards。新 _cards_result 管道（answer=None 时 engine.ask + nav_adapter.with_rag_fallback 补答，回答前注明「没有专门页面」）；/api/wiki 与 /api/wiki/stream 均加 cards 分支（stream 按卡片选择/反查取证与作答/检索完成三段推 NDJSON）。
+
+**验收**：
+- 真实小红书库（C:\Users\Asus\AppData\Local\kb_wiki\index.db）离线实测：223 页、237 出链、无 topology 表（W7 前建的）→ 兜底路径判出 navigator，**零行为回归**。
+- 显式 engine=cards 全链路（选卡→反查→作答）、缺省无拓扑自动路由、cards 降级/无证据 answer=None → RAG 补答（与 navigator 复用 with_rag_fallback 同一形状）均有契约测试。
+
+**测试**：pytest **390 passed**（新增 13 条：test_index_table.py +2（topology 三键写入断言 / 旧库无表返 None）；test_nav_adapter.py +7（auto_wiki_engine 读表路由 ×2 断言、旧库按 pages.links 兜底、无 pages 表→cards、kb_web cards 显式分支/缺省自动路由/RAG 补答/stream NDJSON）；新 tests/test_cards_adapter.py 4 条（run_cards 离线端到端 12 键契约、决策炸→降级 answer=None、无证据 incomplete、作答口径常量对齐 eval_cards））。
+
+---
+
 ## 建议节奏
 
 | 阶段 | Tickets | 产出 |

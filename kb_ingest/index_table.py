@@ -133,6 +133,11 @@ def build_index(
                 PRIMARY KEY (norm, canonical)
             );
             CREATE INDEX idx_alias_norm ON alias_index(norm);
+            DROP TABLE IF EXISTS topology;
+            CREATE TABLE topology (
+                key   TEXT PRIMARY KEY,
+                value REAL NOT NULL
+            );
             DROP TABLE IF EXISTS blocks;
             CREATE TABLE blocks (
                 page_path    TEXT PRIMARY KEY,
@@ -181,11 +186,48 @@ def build_index(
             ")"
         ).fetchone()[0] or 0)
 
+        # 拓扑指标（W7）：建库时把「有没有可导航的 Wiki 图」量化写盘。
+        # kb_web 的引擎选择读它做自动路由：有出链 → navigator（多跳导航），
+        # 无出链（如企业库：卡片页之间没有双链）→ cards（卡片层路线）。
+        # pages_with_bodies_ratio 是诊断指标（正文覆盖度），不参与路由。
+        bodies_total = sum(
+            1 for canonical in groups
+            if ((bodies or {}).get(canonical) or "").strip()
+        )
+        out_links_total = sum(len(g.links) for g in groups.values())
+        conn.executemany(
+            "INSERT OR REPLACE INTO topology (key, value) VALUES (?, ?)",
+            [
+                ("pages_total", float(len(groups))),
+                ("pages_with_bodies_ratio",
+                 (bodies_total / len(groups)) if groups else 0.0),
+                ("out_links_total", float(out_links_total)),
+            ],
+        )
+        stats["out_links_total"] = out_links_total
+
         # 知识页的块索引（T16 的产物）。数据在磁盘页面的 frontmatter 里，直接扫盘回填。
         stats["blocks"] = _fill_blocks(conn, wiki_root)
 
     conn.close()
     return stats
+
+
+def read_topology(db_path: Path = DEFAULT_DB) -> dict[str, float] | None:
+    """读建库时写下的拓扑指标（W7）。
+
+    返回 {"pages_total": …, "pages_with_bodies_ratio": …, "out_links_total": …}；
+    topology 表不存在（W7 之前的旧库，或从没建过 Wiki 线的库如企业库）返回 None，
+    调用方按旧库兜底逻辑处理，不在这里抛异常。
+    """
+    conn = connect(db_path)
+    try:
+        rows = conn.execute("SELECT key, value FROM topology").fetchall()
+    except sqlite3.OperationalError:  # no such table: topology
+        return None
+    finally:
+        conn.close()
+    return {row["key"]: float(row["value"]) for row in rows}
 
 
 def _split_frontmatter(text: str) -> dict[str, str]:

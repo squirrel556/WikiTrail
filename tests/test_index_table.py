@@ -7,7 +7,7 @@
 #
 # 运行：.venv\Scripts\python.exe -m pytest tests/test_index_table.py -q
 
-from kb_ingest.index_table import MIN_COVER_RATIO, build_index, lookup
+from kb_ingest.index_table import MIN_COVER_RATIO, build_index, lookup, read_topology
 from kb_ingest.schema import RefinedGroup
 
 
@@ -121,3 +121,35 @@ def test_group_sources_field_written_to_pages(tmp_path):
     row = conn.execute("SELECT sources FROM pages WHERE canonical = 'RAG'").fetchone()
     conn.close()
     assert json.loads(row[0]) == ["notes/a.md", "notes/b.md"]
+
+
+def test_topology_written_by_build_index(tmp_path):
+    """W7：build_index 写 topology 表（页数/正文比例/出链总数），read_topology 读回。"""
+    import sqlite3
+
+    groups = {
+        "甲": _g("甲", links=["乙"]),
+        "乙": _g("乙"),
+        "丙": _g("丙", type="entity"),
+    }
+    db = tmp_path / "topo.db"
+    stats = build_index(groups, db, bodies={"甲": "甲的综述。"})
+    topo = read_topology(db)
+    assert topo is not None
+    assert topo["pages_total"] == 3
+    assert abs(topo["pages_with_bodies_ratio"] - 1 / 3) < 1e-9
+    assert topo["out_links_total"] == 1
+    assert stats["out_links_total"] == 1
+
+
+def test_read_topology_missing_table_returns_none(tmp_path):
+    """W7 之前的旧库没有 topology 表：read_topology 返回 None（路由走 pages 兜底）。"""
+    import sqlite3
+
+    db = tmp_path / "old.db"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE pages (canonical TEXT PRIMARY KEY, links TEXT)")
+    conn.execute("INSERT INTO pages VALUES ('甲', '[]')")
+    conn.commit()
+    conn.close()
+    assert read_topology(db) is None
