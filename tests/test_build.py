@@ -172,11 +172,14 @@ def test_bodies_rendered_into_pages(tmp_path, fake_pipeline):
     assert (tmp_path / "work" / "page_contents.json").exists()
 
     # W5：综述同时写进索引库 pages.summary，navigator 读页摘要靠它
+    # W6：来源笔记回填进 RefinedGroup.sources，pages.sources 由此变真
+    import json
     import sqlite3
     conn = sqlite3.connect(tmp_path / "idx.db")
-    row = conn.execute("SELECT summary FROM pages WHERE canonical = '甲'").fetchone()
+    row = conn.execute("SELECT summary, sources FROM pages WHERE canonical = '甲'").fetchone()
     conn.close()
     assert row and row[0] == "甲的综述，两句话。"
+    assert json.loads(row[1]) == ["n1.md"]          # 来源 = 提到「甲」的笔记
 
 
 def test_bodies_cached_across_builds(tmp_path, fake_pipeline):

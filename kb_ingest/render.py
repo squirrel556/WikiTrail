@@ -173,6 +173,23 @@ def _collect_sources(
     return sources
 
 
+def fill_group_sources(
+    groups: dict[str, RefinedGroup],
+    notes: list[tuple[str, str]],
+) -> None:
+    """W6：把聚合出的来源笔记回填进 RefinedGroup.sources。
+
+    来源由 _collect_sources 算出（扫每篇笔记里出现过 canonical/别名的，归到页面名下），
+    但此前只以 build_index 参数的形式存在——绕过了 schema，历史产物里字段一直是空的，
+    index_table 只能 getattr 兜底。回填进字段后，序列化的 refined_groups.json、
+    渲染层、索引层看到的是同一份数据，没有第二真相源。
+    """
+    for canonical, hits in _collect_sources(groups, notes).items():
+        g = groups.get(canonical)
+        if g is not None:
+            g.sources = [rel for rel, _a in hits]
+
+
 def _cooccur_links(
     sources: dict[str, list[str]],
     limit: int = COOCCUR_LIMIT,

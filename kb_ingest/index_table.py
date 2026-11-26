@@ -92,7 +92,6 @@ def build_index(
     db_path: Path = DEFAULT_DB,
     *,
     wiki_root: Path | None = None,
-    sources: dict[str, list[str]] | None = None,
     bodies: dict[str, str] | None = None,
 ) -> dict:
     """把页面集合写进索引表，返回统计。
@@ -100,7 +99,8 @@ def build_index(
     参数 groups：refine 的产出（键是 canonical）；
     参数 db_path：索引库路径（库外）；
     参数 wiki_root：产物根目录，用于写相对路径与校验文件是否存在；
-    参数 sources：{canonical: [源笔记 rel_path]}，不传则按群组自带字段写（历史产物里是空的）；
+    pages.sources 直接取 RefinedGroup.sources（W6：建库阶段由 render.fill_group_sources
+    回填的聚合数据；此前的 sources 参数与 getattr 兜底已删）；
     参数 bodies：{canonical: 页面综述}，W4 的 generate 产出（WikiPage.summary）。
       导航（navigator）读页摘要靠它把 definition 升级成 definition+正文首段；
       不传则写空串，navigator 自动退回 definition-only（旧库行为）。
@@ -159,10 +159,7 @@ def build_index(
                  ((bodies or {}).get(canonical) or "").strip(),
                  json.dumps(g.aliases, ensure_ascii=False),
                  json.dumps(g.links, ensure_ascii=False),
-                 json.dumps(
-                     (sources or {}).get(canonical)
-                     or list(getattr(g, "sources", []) or []),
-                     ensure_ascii=False)),
+                 json.dumps(g.sources, ensure_ascii=False)),
             )
             # 正名和每个别名都进别名表：查「LLM」和查「大语言模型」都能找到同一页
             for word in [canonical, *g.aliases]:
@@ -379,16 +376,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.groups:
         groups = {g["canonical"]: RefinedGroup.model_validate(g)
                   for g in json.loads(Path(args.groups).read_text(encoding="utf-8"))["groups"]}
-        src_map = None
         if args.notes:
-            from kb_ingest.render import _collect_sources
+            from kb_ingest.render import fill_group_sources
             from pathlib import Path as _P
             root = _P(args.notes)
             notes = [(str(p.relative_to(root)), p.read_text(encoding="utf-8", errors="ignore"))
                      for p in sorted(root.rglob("*.md"))]
-            src_map = {k: [rel for rel, _a in v] for k, v in _collect_sources(groups, notes).items()}
-        stats = build_index(groups, db, wiki_root=Path(args.wiki_root) if args.wiki_root else None,
-                            sources=src_map)
+            fill_group_sources(groups, notes)
+        stats = build_index(groups, db, wiki_root=Path(args.wiki_root) if args.wiki_root else None)
         print(f"索引已建：{stats['pages']} 页 / {stats['aliases']} 条别名记录 / {stats['blocks']} 个知识页块")
         if stats["alias_conflicts"]:
             print(f"⚠ 有 {stats['alias_conflicts']} 个词指向多页（别名冲突，见 T22）")

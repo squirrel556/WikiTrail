@@ -111,6 +111,8 @@ class RefinedGroup(BaseModel):
       definition —— 一句话定义，页面开头
       links      —— 建议关联的其他页标题
       confidence —— 模型自评把握
+      sources    —— 来源笔记的相对路径，建库阶段由聚合数据回填（render.fill_group_sources），
+                    不是 LLM 产出——精筛时模型看不到笔记文件名
 
     注意 canonical 会直接变成文件名，所以校验里拦了路径分隔符。
     """
@@ -121,6 +123,7 @@ class RefinedGroup(BaseModel):
     definition: str = Field(min_length=1)
     links: list[str] = Field(default_factory=list)
     confidence: float = Field(ge=0.0, le=1.0)
+    sources: list[str] = Field(default_factory=list)
 
     @field_validator("canonical")
     @classmethod
@@ -132,7 +135,7 @@ class RefinedGroup(BaseModel):
             raise ValueError(f"canonical 不能含路径分隔符（会变成文件名）：{s!r}")
         return s
 
-    @field_validator("aliases", "links")
+    @field_validator("aliases", "links", "sources")
     @classmethod
     def _lists_clean(cls, v: list[str]) -> list[str]:
         return _clean_list(v)

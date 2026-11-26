@@ -1287,6 +1287,25 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 
 ---
 
+## W6 · RefinedGroup 补 sources 字段，navigator 来源变真（✅ 已完成 2026-11-26，V2 整改第 7 票）
+
+> 票源：docs/WIKI-LINE-REFACTOR-V2.md §2 W6。字段加进 kb_ingest/schema.py 的 RefinedGroup，建库时从聚合数据填，index_table 的 getattr 兜底删掉，navigator._load_page 读的 sources 由此变真。
+
+**改动**：
+- **schema.py**：RefinedGroup 新增 `sources: list[str] = Field(default_factory=list)`，进 _lists_clean 校验（去空去重保序，同 aliases/links）；类 docstring 字段含义补 sources 条目（标明是建库阶段聚合回填、非 LLM 产出——精筛时模型看不到笔记文件名）。
+- **render.py**：新增公开函数 `fill_group_sources(groups, notes)`——_collect_sources 算出的来源此前只以 build_index 参数形式存在，绕过了 schema，历史产物里字段一直是空的；回填进字段后，序列化的 refined_groups.json、渲染层、索引层看到同一份数据，没有第二真相源。
+- **build.py**：索引阶段改为 fill_group_sources(groups, notes) 回填，build_index 调用去掉 sources 参数。
+- **index_table.py**：build_index 删 sources 参数与 INSERT 里的 getattr 兜底，pages.sources 直接 json.dumps(g.sources)；main --notes 分支同样先回填再建索引。
+
+**验收**：
+- 全库 grep 证实 getattr(g, "sources", ...) 与 build_index(..., sources=...) 调用点均为 0 处。
+- navigator 零改动：_load_page 读 pages.sources 自然变真——此前兜底永远落空（refine 不产出该字段），库里一直是空列表，这正是票面说的「历史产物里是空的」。
+- 数据流：_collect_sources（扫笔记里出现 canonical/别名的文件）→ fill_group_sources 回填字段 → INSERT 直读字段。缓存复用路径不受影响（groups 从缓存 model_validate 回来 sources=[]，索引前照样回填）。
+
+**测试**：pytest **377 passed**（新增 2 条：test_schema.py sources 默认空+清洗去重契约；test_index_table.py pages.sources 字段直读断言；另在 test_build.py W4/W5 管线测试里加 pages.sources == ["n1.md"] 断言）。
+
+---
+
 ## 建议节奏
 
 | 阶段 | Tickets | 产出 |

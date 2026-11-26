@@ -36,6 +36,15 @@ def test_group_canonical_rejects_path_separator():
                      definition="x", confidence=0.9)
 
 
+def test_group_sources_default_empty_and_cleaned():
+    """W6：sources 默认空（refine 看不到文件名，不产出），传入时清洗去重——同 aliases/links。"""
+    g = RefinedGroup(canonical="RAG", type="concept", definition="d", confidence=0.9)
+    assert g.sources == []
+    g2 = RefinedGroup(canonical="RAG", type="concept", definition="d", confidence=0.9,
+                      sources=["notes/a.md", "notes/a.md", "  ", "notes/b.md"])
+    assert g2.sources == ["notes/a.md", "notes/b.md"]
+
+
 # ---------------- TermCandidate：本地候选词 ----------------
 
 def test_candidate_rejects_zero_frequency():

@@ -11,9 +11,10 @@ from kb_ingest.index_table import MIN_COVER_RATIO, build_index, lookup
 from kb_ingest.schema import RefinedGroup
 
 
-def _g(canonical, aliases=None, *, type="concept", links=None) -> RefinedGroup:
+def _g(canonical, aliases=None, *, type="concept", links=None, sources=None) -> RefinedGroup:
     return RefinedGroup(canonical=canonical, aliases=aliases or [], type=type,
-                        definition="定义", links=links or [], confidence=0.9)
+                        definition="定义", links=links or [], confidence=0.9,
+                        sources=sources or [])
 
 
 def _db(tmp_path, groups):
@@ -108,3 +109,15 @@ def test_missing_page_is_counted(tmp_path):
     db = tmp_path / "y.db"
     stats = build_index(BASE, db, wiki_root=tmp_path)
     assert stats["missing_pages"] == 4
+
+
+def test_group_sources_field_written_to_pages(tmp_path):
+    """W6：pages.sources 取 RefinedGroup.sources 字段，sources 参数与 getattr 兜底已删。"""
+    import json
+    import sqlite3
+    groups = {"RAG": _g("RAG", sources=["notes/a.md", "notes/b.md"])}
+    db = _db(tmp_path, groups)
+    conn = sqlite3.connect(db)
+    row = conn.execute("SELECT sources FROM pages WHERE canonical = 'RAG'").fetchone()
+    conn.close()
+    assert json.loads(row[0]) == ["notes/a.md", "notes/b.md"]

@@ -42,7 +42,7 @@ from kb_ingest.blocks import write_knowledge_pages
 from kb_ingest.generate import generate_pages
 from kb_ingest.index_table import DEFAULT_DB, build_index
 from kb_ingest.refine import merge_by_alias, refine_terms
-from kb_ingest.render import _collect_sources, render
+from kb_ingest.render import fill_group_sources, render
 from kb_ingest.schema import RefinedGroup, WikiPage
 from kb_parser import parse_markdown
 
@@ -346,10 +346,11 @@ def build(
              + f"，{time.time() - t:.1f}s）")
 
     # ---------- 索引 ----------
-    source_map = {k: [rel for rel, _a in v] for k, v in _collect_sources(groups, notes).items()}
+    # W6：来源笔记回填进 RefinedGroup.sources（聚合数据，refine 本身不产出）
+    fill_group_sources(groups, notes)
     # W5：综述入库（pages.summary），navigator 读页摘要从 definition 升级为 definition+正文首段
     bodies = {c: p.summary for c, p in (contents or {}).items() if getattr(p, "summary", "")}
-    idx = build_index(groups, db_path, wiki_root=wiki_out, sources=source_map, bodies=bodies)
+    idx = build_index(groups, db_path, wiki_root=wiki_out, bodies=bodies)
     stats.index_pages = idx["pages"]
     stats.aliases = idx["aliases"]
     progress(f"      索引：{idx['pages']} 页 / {idx['aliases']} 条别名 / {idx['blocks']} 个知识页块 → {db_path}")
