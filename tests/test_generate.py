@@ -19,6 +19,10 @@ from kb_ingest.generate import (
     _validate,
 )
 from kb_ingest.schema import RefinedGroup, WikiPage
+import pytest
+
+# W10 测试分账：本文件属于 Wiki 线（kb_ingest/kb_retrieval 生态）。
+pytestmark = pytest.mark.wiki_line
 
 
 def _notes():

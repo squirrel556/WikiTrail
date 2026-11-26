@@ -9,6 +9,10 @@ import sqlite3
 from kb_citation import cited_numbers, compose_with_citations
 from kb_graph import LinkGraph
 from kb_wiki_search import SOURCE_DECAY, VECTOR_FLOOR, WikiSearch, parse_terms
+import pytest
+
+# W10 测试分账：本文件属于 Wiki 线（kb_ingest/kb_retrieval 生态）。
+pytestmark = pytest.mark.wiki_line
 
 
 def _make_db(tmp_path):

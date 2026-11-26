@@ -6,6 +6,9 @@ import pytest
 from kb_retrieval import terms as T
 from kb_retrieval.retriever import PageRef
 
+# W10 测试分账：本文件属于 Wiki 线（kb_ingest/kb_retrieval 生态）。
+pytestmark = pytest.mark.wiki_line
+
 
 def _ent(name):
     return {"canonical": name, "page_path": f"概念/{name}.md", "page_type": "concept",

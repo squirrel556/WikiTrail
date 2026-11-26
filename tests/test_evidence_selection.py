@@ -9,6 +9,10 @@
 
 from kb_search.compose import EVIDENCE_SAME_TERM_MAX, select_evidence
 from kb_search.fuse import TITLE_GENERIC_RATIO
+import pytest
+
+# W10 测试分账：本文件属于 RAG 线（kb_search 包/kb_answer/kb_agent）。
+pytestmark = pytest.mark.rag_line
 
 
 def _hit(rel_path, match_type="标题", term=None, title="", is_evidence=True, generic=None):

@@ -14,6 +14,10 @@ from kb_retrieval.cards_adapter import (
     to_cards_response,
 )
 from kb_retrieval.nav_adapter import RESULT_KEYS
+import pytest
+
+# W10 测试分账：本文件属于 Wiki 线（kb_ingest/kb_retrieval 生态）。
+pytestmark = pytest.mark.wiki_line
 
 
 def make_cards_db(tmp_path):

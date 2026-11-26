@@ -29,3 +29,17 @@ def tmp_path(request):
     path = BASE / (name + "-" + RUN_ID)
     os.makedirs(path, exist_ok=True)
     return path
+
+
+# ============== W10 · 测试分账 marker（V2 §W10） ==============
+# wiki_line：kb_ingest / kb_retrieval / kb_wiki 生态的测试；
+# rag_line：kb_search 包 / kb_answer / kb_agent 的测试；
+# kb_llm / kb_core / 建库底座（kb_parser/kb_chunker/kb_indexer/kb_vector）两边都算，
+# 对应文件同时打两个 marker。验收命令分开跑：pytest -m wiki_line -q / pytest -m rag_line -q。
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers", "wiki_line: Wiki 线测试（kb_ingest / kb_retrieval / kb_wiki 生态）")
+    config.addinivalue_line(
+        "markers", "rag_line: RAG 线测试（kb_search 包 / kb_answer / kb_agent）")

@@ -16,6 +16,9 @@ from kb_ingest.generate import GenerateStats
 from kb_ingest.refine import RefineStats
 from kb_ingest.schema import EvidenceRef, RefinedGroup, TermCandidate, WikiPage
 
+# W10 测试分账：本文件属于 Wiki 线（kb_ingest/kb_retrieval 生态）。
+pytestmark = pytest.mark.wiki_line
+
 
 def _silent(*_a, **_kw):
     """吞掉进度输出，测试里不需要打印。"""

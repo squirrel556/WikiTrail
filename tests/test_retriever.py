@@ -16,6 +16,9 @@ from kb_retrieval import vectors
 from kb_retrieval.retriever import PageRef, from_graph, from_index, from_vector, merge, retrieve
 from kb_ingest.schema import RefinedGroup
 
+# W10 测试分账：本文件属于 Wiki 线（kb_ingest/kb_retrieval 生态）。
+pytestmark = pytest.mark.wiki_line
+
 
 def _g(canonical, aliases=None, *, type="concept", links=None):
     return RefinedGroup(canonical=canonical, aliases=aliases or [], type=type,

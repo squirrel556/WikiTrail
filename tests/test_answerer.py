@@ -17,6 +17,9 @@ from kb_retrieval.answerer import (
     Evidence, answer, build_evidence, build_prompt, validate_answer,
 )
 
+# W10 测试分账：本文件属于 Wiki 线（kb_ingest/kb_retrieval 生态）。
+pytestmark = pytest.mark.wiki_line
+
 
 def _evidence(*nums):
     """造证据字典，模拟 kb_answer 的 evidence 条目。"""

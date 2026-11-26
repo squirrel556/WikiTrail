@@ -21,6 +21,9 @@ sys.path.insert(0, str(ROOT))
 import kb_search  # noqa: E402
 from kb_indexer import KBIndexer  # noqa: E402
 
+# W10 测试分账：本文件属于 RAG 线（kb_search 包/kb_answer/kb_agent）。
+pytestmark = pytest.mark.rag_line
+
 BODY = "# 智能客服系统\n\n客户需求调研显示，智能客服系统的响应时长需要控制在三秒以内。\n"
 OTHER = "## 无关内容\n\n今天天气不错，适合出门散步，顺便买点水果。\n"
 

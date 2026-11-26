@@ -14,6 +14,10 @@ from kb_ingest.blocks import (  # noqa: F401
     write_knowledge_pages,
 )
 from kb_parser import parse_markdown
+import pytest
+
+# W10 测试分账：本文件属于 Wiki 线（kb_ingest/kb_retrieval 生态）。
+pytestmark = pytest.mark.wiki_line
 
 
 def _doc(tmp_path: Path, body: str, name: str = "note.md"):

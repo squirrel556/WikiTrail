@@ -11,6 +11,9 @@ import pytest
 import kb_query
 from kb_config import is_evidence_page
 
+# W10 测试分账：本文件属于 RAG 线（kb_search 包/kb_answer/kb_agent）。
+pytestmark = pytest.mark.rag_line
+
 
 def make_db(tmp_path):
     """最小图：目标笔记 1；入链含目录页 2/普通笔记 3/空笔记 6；空概念节点 4 挂 1 与 5、6。"""

@@ -15,6 +15,9 @@ import pytest
 from kb_retrieval.confirm import ConfirmResult, confirm, has_exact_match
 from kb_retrieval.retriever import PageRef
 
+# W10 测试分账：本文件属于 Wiki 线（kb_ingest/kb_retrieval 生态）。
+pytestmark = pytest.mark.wiki_line
+
 
 def _refs(*specs):
     """specs: (name, via, score)"""

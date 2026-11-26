@@ -24,6 +24,9 @@ from kb_ingest.refine import (
 )
 from kb_ingest.schema import RefinedGroup, TermCandidate
 
+# W10 测试分账：本文件属于 Wiki 线（kb_ingest/kb_retrieval 生态）。
+pytestmark = pytest.mark.wiki_line
+
 
 def _g(canonical: str, aliases=None, *, type="concept", conf: float = 0.8,
        definition="一句话定义", links=None) -> RefinedGroup:

@@ -3,6 +3,10 @@
 
 from kb_retrieval import retriever as R
 from kb_retrieval import terms as T
+import pytest
+
+# W10 测试分账：本文件属于 Wiki 线（kb_ingest/kb_retrieval 生态）。
+pytestmark = pytest.mark.wiki_line
 
 
 def test_from_terms_merges_keyword_and_vector(monkeypatch):

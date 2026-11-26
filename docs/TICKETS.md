@@ -1364,6 +1364,31 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 
 ---
 
+## W10 · 测试分账 marker（✅ 已完成 2026-11-26，V2 整改第 11 票）
+
+> 票源：`docs/WIKI-LINE-REFACTOR-V2.md` §W10——conftest 加 `wiki_line` / `rag_line` marker，存量测试文件头部打标；验收命令分开：`pytest -m wiki_line -q`。
+
+**改动**：
+- **tests/conftest.py**：pytest_configure 注册两个 marker（wiki_line / rag_line），注释写清分账口径：wiki_line = kb_ingest / kb_retrieval / kb_wiki 生态；rag_line = kb_search 包 / kb_answer / kb_agent；kb_llm / kb_core / 建库底座（kb_parser / kb_chunker / kb_indexer / kb_vector）两边都算。
+- **存量 36 个测试文件头部打标**（模块级 `pytestmark`，幂等脚本插入，保持原 LF 行尾）：
+  - **wiki_line（21 个）**：kb_ingest / kb_retrieval 生态——test_aggregate / test_answerer / test_build / test_candidates / test_cards_adapter / test_confirm / test_generate / test_index_table / test_nav_adapter / test_navigator / test_newterms / test_refine / test_render / test_retriever / test_router / test_schema / test_terms / test_terms_stage / test_terms_wiring / test_wiki_blocks / test_wiki_modules。
+  - **rag_line（8 个）**：kb_search 包 / kb_answer / kb_agent——test_answer_orchestration / test_chunk_health（tools/chunk_health 检 RAG chunks 索引）/ test_evidence_selection / test_kb_search / test_library_paths（kb_library）/ test_query_related（kb_query，消费方 kb_agent.py:31）/ test_tables / test_web_api（/api/search、/api/vsearch、/api/ask、/api/chunk/*）。
+  - **两边都算（7 个，同时打两个 marker）**：kb_llm / kb_core / 建库底座——test_chunk_cap / test_chunk_merge / test_chunk_sections（kb_chunker + kb_parser）、test_decision_fallback / test_provider（kb_core）、test_indexer_rechunk（kb_indexer）、test_vector_purge（kb_vector）。
+- **打标依据**：按文件主测模块的归属线划分（每个文件的 import 面逐一核对过）。kb_query 归 RAG（消费方 kb_agent.py:31 / kb_cli.py:18）；kb_tables 被两条线共用但主测面是 kb_search → RAG；kb_web 的 /api/wiki 测试在 test_nav_adapter（wiki），test_web_api 只测 RAG 端点 → RAG。
+- **不打标（保持现状）**：tests/test_corpus_copy.py、tests/test_evidence_expand.py——用户进行中的 RAG 线 WIP（未入库），本票不动它们；入库后归 rag_line。
+
+**验收**：
+- `pytest -m wiki_line -q`：**310 passed**，84 deselected（11.77s）——T29 契约门槛（≥120 条全绿）已到 2.6 倍。
+- `pytest -m rag_line -q`：**111 passed**，283 deselected（11.32s）。
+- 全量 `pytest -q`：**394 passed**（14.97s）——与打标前完全一致，零行为变化。
+- 账目自洽：394 = wiki 310 + rag 111 − 双标 41 + 未打标 14（用户 WIP 两个文件）。
+
+**测试**：无新增用例——本票的产出就是分账本身（394 存量测试全绿即验收）。两个历史文件（test_decision_fallback.py / test_vector_purge.py）原本缺 EOF 换行，脚本顺手补上（diff 里仅有的 2 行「删除」来源）。
+
+**执行记录（踩坑）**：①批量打标脚本的锚点是「最后一个列 0 import 行」——括号续行的 `from x import (` 开行也是列 0，首轮把 pytestmark 插进了括号内部（test_answerer.py / test_router.py 两个 SyntaxError 收集错误），已移到右括号后修复；②Path.write_text 默认把 LF 翻译成 CRLF（newline=None → os.linesep），首轮 36 文件整文件重写，改用 write_bytes 保持 LF 后 diff 干净（+125/−2）；③插桩位置选 import 块尾而非文件尾，避免 pytestmark 远离头部。残留临时脚本已删。
+
+---
+
 ## 建议节奏
 
 | 阶段 | Tickets | 产出 |

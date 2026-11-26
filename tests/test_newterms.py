@@ -8,6 +8,10 @@
 运行：.venv\\Scripts\\python.exe -m pytest tests/test_newterms.py -q
 """
 from kb_ingest.newterms import discover_terms
+import pytest
+
+# W10 测试分账：本文件属于 Wiki 线（kb_ingest/kb_retrieval 生态）。
+pytestmark = pytest.mark.wiki_line
 
 # 语料要保证目标词出现足够多次，否则连频次门槛都过不去。
 # 「微服务」在 jieba 默认词典里会被切成「微 + 服务」，

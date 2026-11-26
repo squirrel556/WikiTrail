@@ -14,6 +14,9 @@ from pydantic import ValidationError
 
 from kb_ingest.schema import EvidenceRef, LinkNote, RefinedGroup, TermCandidate, WikiPage
 
+# W10 测试分账：本文件属于 Wiki 线（kb_ingest/kb_retrieval 生态）。
+pytestmark = pytest.mark.wiki_line
+
 
 # ---------------- RefinedGroup：精筛判定的硬校验 ----------------
 # （基础校验的细节在 test_refine.py；这里只保 json-schema 暴露枚举这一条，

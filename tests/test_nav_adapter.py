@@ -15,6 +15,10 @@ from kb_retrieval.nav_adapter import (
 )
 from kb_retrieval.navigator import NavState, navigate
 from kb_wiki_search import WikiSearch, page_candidates
+import pytest
+
+# W10 测试分账：本文件属于 Wiki 线（kb_ingest/kb_retrieval 生态）。
+pytestmark = pytest.mark.wiki_line
 
 
 # ---------- 公共装置 ----------

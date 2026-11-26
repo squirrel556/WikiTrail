@@ -28,6 +28,9 @@ import pytest
 
 import kb_answer
 
+# W10 测试分账：本文件属于 RAG 线（kb_search 包/kb_answer/kb_agent）。
+pytestmark = pytest.mark.rag_line
+
 SENTENCE = "客户需求调研显示，智能客服系统的响应时长需要控制在三秒以内。补充说明一句话。"
 
 

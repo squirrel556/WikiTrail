@@ -20,6 +20,9 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import chunk_health as H  # noqa: E402
 
+# W10 测试分账：本文件属于 RAG 线（kb_search 包/kb_answer/kb_agent）。
+pytestmark = pytest.mark.rag_line
+
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE files (id INTEGER PRIMARY KEY, rel_path TEXT);

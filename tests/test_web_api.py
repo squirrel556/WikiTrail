@@ -18,6 +18,9 @@ import pytest
 
 import kb_web
 
+# W10 测试分账：本文件属于 RAG 线（kb_search 包/kb_answer/kb_agent）。
+pytestmark = pytest.mark.rag_line
+
 
 class FakeSearcher:
     """假全文检索器：记录调用参数，回固定结构。"""

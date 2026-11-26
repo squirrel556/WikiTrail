@@ -8,6 +8,9 @@ import pytest
 from kb_config import QDRANT_COLLECTION
 from kb_vector import KBVectorStore
 
+# W10 测试分账：共用底座（kb_core/kb_llm/建库底座），两条线都算。
+pytestmark = [pytest.mark.wiki_line, pytest.mark.rag_line]
+
 
 def _fake_embed(texts):
     """固定二维向量，避免加载真模型。"""

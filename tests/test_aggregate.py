@@ -11,6 +11,10 @@
 
 from kb_ingest.aggregate import collect
 from kb_ingest.schema import TermCandidate
+import pytest
+
+# W10 测试分账：本文件属于 Wiki 线（kb_ingest/kb_retrieval 生态）。
+pytestmark = pytest.mark.wiki_line
 
 # 语料设计说明：
 #   「虎符中台」是虚构的自研系统名，jieba 词典里没有，只能靠 newterms 那路捞出来。

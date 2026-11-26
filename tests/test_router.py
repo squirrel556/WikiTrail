@@ -21,6 +21,9 @@ from kb_retrieval.router import (
     load_registry, route, select_library, select_path,
 )
 
+# W10 测试分账：本文件属于 Wiki 线（kb_ingest/kb_retrieval 生态）。
+pytestmark = pytest.mark.wiki_line
+
 
 def _write_registry(tmp_path, records):
     p = tmp_path / "registry.json"

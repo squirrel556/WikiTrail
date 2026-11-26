@@ -17,6 +17,10 @@ sys.path.insert(0, str(ROOT))
 import kb_search  # noqa: E402
 import kb_tables  # noqa: E402
 from kb_indexer import KBIndexer  # noqa: E402
+import pytest
+
+# W10 测试分账：本文件属于 RAG 线（kb_search 包/kb_answer/kb_agent）。
+pytestmark = pytest.mark.rag_line
 
 ROWS = "".join("| 客户%d | 202%d | %d |\n" % (i, i % 10, i * 100) for i in range(40))
 TABLE = "| 客户 | 年份 | 金额 |\n| --- | --- | --- |\n" + ROWS

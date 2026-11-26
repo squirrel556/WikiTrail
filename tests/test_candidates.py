@@ -12,6 +12,9 @@ import pytest
 
 from kb_ingest.candidates import extract_terms, load_dictionaries, strip_non_prose
 
+# W10 测试分账：本文件属于 Wiki 线（kb_ingest/kb_retrieval 生态）。
+pytestmark = pytest.mark.wiki_line
+
 ENTERPRISE_DOC = """# 微服务架构改造
 
 本项目在 2025 年对核心系统进行微服务架构改造，主要工作包括：容器化部署、

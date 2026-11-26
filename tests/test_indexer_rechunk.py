@@ -16,6 +16,10 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from kb_indexer import KBIndexer  # noqa: E402
 import chunk_health as H  # noqa: E402
+import pytest
+
+# W10 测试分账：共用底座（kb_core/kb_llm/建库底座），两条线都算。
+pytestmark = [pytest.mark.wiki_line, pytest.mark.rag_line]
 
 LONG = "这是一句用来填充长度的正文。" * 40
 

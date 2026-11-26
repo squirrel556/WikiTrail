@@ -10,6 +10,10 @@
 
 from kb_ingest.render import _cooccur_links, _linkify, _safe_filename, render
 from kb_ingest.schema import RefinedGroup
+import pytest
+
+# W10 测试分账：本文件属于 Wiki 线（kb_ingest/kb_retrieval 生态）。
+pytestmark = pytest.mark.wiki_line
 
 
 def _g(canonical, aliases=None, *, type="concept", definition="一句话定义", links=None, conf=0.8):

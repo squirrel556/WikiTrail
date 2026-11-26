@@ -13,6 +13,9 @@ from kb_core.config import build_provider, dt_config
 from kb_core.decision.fallback import FallbackProvider, is_balance_error, switch_note
 from kb_core.decision.provider import DecisionError
 
+# W10 测试分账：共用底座（kb_core/kb_llm/建库底座），两条线都算。
+pytestmark = [pytest.mark.wiki_line, pytest.mark.rag_line]
+
 BALANCE_402 = (
     '决策接口 HTTP 402：{"error":{"message":"Insufficient balance: apikey status is overdue",'
     '"type":"insufficient_balance"}}'

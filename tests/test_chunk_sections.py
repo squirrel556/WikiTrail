@@ -23,6 +23,9 @@ import chunk_health as H  # noqa: E402
 from kb_chunker import build_chunks  # noqa: E402
 from kb_parser import parse_markdown  # noqa: E402
 
+# W10 测试分账：共用底座（kb_core/kb_llm/建库底座），两条线都算。
+pytestmark = [pytest.mark.wiki_line, pytest.mark.rag_line]
+
 FILL = "这是一句用来填充长度的正文。" * 40   # 560 字
 
 

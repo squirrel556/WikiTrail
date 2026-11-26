@@ -8,6 +8,10 @@
 
 from kb_chunker import CHUNK_OVERLAP, build_chunks
 from kb_parser import parse_markdown
+import pytest
+
+# W10 测试分账：共用底座（kb_core/kb_llm/建库底座），两条线都算。
+pytestmark = [pytest.mark.wiki_line, pytest.mark.rag_line]
 
 
 def _doc(tmp_path, body, name="note.md"):
