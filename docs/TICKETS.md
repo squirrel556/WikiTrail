@@ -1247,6 +1247,26 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 
 ---
 
+## W4 · --with-bodies 建库，T5b 孤儿接入（✅ 已完成 2026-11-26，V2 整改第 5 票）
+
+> 票源：docs/WIKI-LINE-REFACTOR-V2.md §2 W4。generate.py 从「零测试、零调用」的孤儿变成建库第 5 阶段；WikiPage 复活为 generate 的输出契约（RefinedTerm 确认删除，生产零引用）。
+
+**改动**：
+- **schema.py**：删 RefinedTerm；WikiPage 重写为 generate 输出契约（canonical 拦路径分隔符——缓存 JSON 回读的最后一道墙、summary 按句截断 150 不留半句、points/link_notes/sources 校验）；新增 LinkNote、EvidenceRef(source, line) 与 MAX_SUMMARY=150 / MAX_LINK_NOTE=50 常量。
+- **generate.py**：删本地 LinkNote/PageContent 类改用 schema 契约；GenerateStats 加 skipped_no_evidence（全库找不到原文片段的词如实记账，不装作生成了）；stats.pages 改按产出数计。
+- **build.py**：第 5 阶段「生成正文」（--with-bodies 默认开 / --no-bodies 关）；正文缓存 work_dir/page_contents.json 带指纹戳，笔记没变不重跑；**独立费用门** estimate_cost_generate（generate 发生在精筛确认之后、组复用时也要跑，不能蹭精筛的门）；失败可见（⚠ 行 + 前 5 个失败词），全部失败 SystemExit 不静默降级；BuildStats 加 bodies / bodies_reused / gen_tokens / gen_failures。
+- **render.py**：来源笔记小节改按**片段**编号（第 i 条 = 送模型时排第 i 位的片段，带笔记名 + 行号）。
+
+**验收中发现并修复的契约缺陷**：要点 [n] 引的是**片段**编号（per_note=2 时一篇笔记占两个号，上限 8），而来源列表按去重**笔记**编号（只有 4 条）→ Agent.md 要点引 [5][6][7] 但列表只有 1..4，读者对不上号。修法：WikiPage 加 evidence 字段（generate 原样带出片段清单含行号），render 按同一顺序编号。修后 Agent.md：列表 8 条（同一笔记两行、行号不同），要点 [1][4][6][7][8] 全部可反查到笔记与行号。
+
+**真模型验收（deepseek-flash，6 篇真实笔记拷临时目录 .tmp_w4_accept）**：费用门 echo n → exit 1 未花钱；--yes 全跑：精筛复用（指纹 08977413 匹配、0 token）、正文 5 页 token 7,130 / 27s、渲染 5 页双链 20 条孤立 0、知识页 34 块、索引 5 页/10 别名，总耗时 28.2s；页面结构完整（frontmatter + 综述 + 要点 [n] + 相关概念 + 来源笔记带行号）；二次构建删 page_contents.json 后正文费用门独立生效（echo n → exit 1）。**注意：复用精筛缓存需要命令行 --limit 与 build_state.json 存的 limit 完全一致，否则按新构建走全额精筛费用**。
+
+**测试**：pytest **366 passed**（348 基线 + 18 新增：test_generate.py 12 条契约、test_schema.py 重写 13 条、test_build.py 5 条正文阶段）。
+
+**已知问题（非本票引入）**：来源笔记/知识页链接用笔记基名（如 [[8个AI科研Skills...-6ab71a]]），但分块知识页文件带 ·01/·02 后缀 → 基名链接在 Obsidian 不解析。真库 E:/Obsidian Vault/小红书/_wiki/概念/智能体.md 的来源笔记小节是完全相同的模式（T5b/知识页分块的既有缺陷，W4 只是把同样的渲染路径接进了 build）。候选后续票。
+
+---
+
 ## 建议节奏
 
 | 阶段 | Tickets | 产出 |

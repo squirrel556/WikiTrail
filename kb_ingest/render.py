@@ -292,7 +292,7 @@ def render(
     参数 notes：[(相对路径, 原文)]，用于算来源与共同来源补链；
     参数 out_dir：产物根目录（通常是 <源库>/_wiki）；
     参数 cooccur_limit：每页最多补几条共同来源链接；
-    参数 contents：generate 的产出（{canonical: PageContent}）。没有就退回一句话定义。
+    参数 contents：generate 的产出（{canonical: WikiPage}）。没有就退回一句话定义。
     """
     stats = RenderStats(pages=len(groups), out_dir=out_dir)
     if not groups:
@@ -430,14 +430,22 @@ def render(
         if src:
             lines.append("## 来源笔记")
             lines.append("")
-            # 有正文时按 generate 的片段顺序编号，要点里的 [n] 就指向这里第 n 条
-            ordered_src = ([rel for rel in content.sources] if content and content.sources else [])
             anchor_map = {rel: anchor for rel, anchor in src}
-            shown = [(rel, anchor_map.get(rel, "")) for rel in ordered_src] or src[:20]
-            for i, (rel, anchor) in enumerate(shown, 1):
-                lines.append(f"{i}. {_source_link(rel, anchor)}")
-            if not ordered_src and len(src) > 20:
-                lines.append(f"- …另有 {len(src) - 20} 篇")
+            if content and content.evidence:
+                # 要点里的 [n] 指向「送模型时排第 n 位的片段」：per_note=2 时
+                # 一篇笔记占两个片段号，按去重笔记编号会让 [5][6] 落在只有
+                # 4 条的列表外面（Agent.md 实测踩过）。必须按同一顺序编号。
+                for i, ev in enumerate(content.evidence, 1):
+                    anchor = anchor_map.get(ev.source, "")
+                    where = f"（第 {ev.line} 行）" if ev.line else ""
+                    lines.append(f"{i}. {_source_link(ev.source, anchor)}{where}")
+            else:
+                ordered_src = ([rel for rel in content.sources] if content and content.sources else [])
+                shown = [(rel, anchor_map.get(rel, "")) for rel in ordered_src] or src[:20]
+                for i, (rel, anchor) in enumerate(shown, 1):
+                    lines.append(f"{i}. {_source_link(rel, anchor)}")
+                if not ordered_src and len(src) > 20:
+                    lines.append(f"- …另有 {len(src) - 20} 篇")
             lines.append("")
 
         sub = DIR_BY_TYPE[g.type]
@@ -503,10 +511,10 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = Path(args.out)
     contents = None
     if args.contents:
-        from kb_ingest.generate import PageContent
+        from kb_ingest.schema import WikiPage
 
         raw = json.loads(Path(args.contents).read_text(encoding="utf-8"))
-        contents = {c["canonical"]: PageContent.model_validate(c) for c in raw["items"]}
+        contents = {c["canonical"]: WikiPage.model_validate(c) for c in raw["items"]}
 
     stats = render(groups, notes, out_dir, cooccur_limit=args.cooccur_limit,
                    contents=contents, force=args.force)

@@ -22,8 +22,9 @@
 # 数据流（谁产出、谁消费）：
 #   candidates.py  ── 产出 TermCandidate ──▶ aggregate.py
 #   aggregate.py   ── 补 contexts 后仍是 TermCandidate ──▶ refine.py
-#   refine.py      ── 产出 RefinedTerm ──▶ render.py
-#   render.py      ── 产出 WikiPage ──▶ 写 Markdown 文件
+#   refine.py      ── 产出 RefinedGroup ──▶ generate.py / render.py / index_table.py
+#   generate.py    ── 产出 WikiPage（页面正文）──▶ render.py
+#   render.py      ── 消费 RefinedGroup + WikiPage ──▶ 写 Markdown 文件
 #   build.py 负责把它们串起来，并在每一步做过期/重复检查。
 
 """建库线的数据契约（coreSchema）。
@@ -156,117 +157,120 @@ class RefinedGroup(BaseModel):
         return self
 
 
-class RefinedTerm(BaseModel):
-    """LLM 精筛结果（T4 产出，T5 渲染消费）。
+# generate 阶段的输出上限（W4：契约随模型定义搬进 schema，generate/render 只消费）。
+# 综述 3-5 句、150 字内（用户定的）；链接说明用户定 40 字，留 10 字余量防标点被判超。
+MAX_SUMMARY = 150
+MAX_LINK_NOTE = 50
 
-    对应 SPEC 7.4 的 coreSchema。一个候选词经过 LLM 判断后，只有两种命运：
-      keep=True  → 建页，此时 type / definition 必须有值
-      keep=False → 丢弃（"系统""进行""相关"这类无意义高频词），其余字段不要求
 
-    为什么 type 是可选：如果强制必填，模型遇到 keep=false 时也得硬编一个 type 出来，
-    等于逼它编数据；而 keep=false 的判断结果本身已经足够。所以这里用「条件必填」——
-    在 model_validator 里按 keep 的值决定要不要校验，比把字段设成必填更贴近真实语义。
+class LinkNote(BaseModel):
+    """一条链接的说明：为什么这两页相关（generate 产出，render 消费）。
+
+    note 限 50 字：链接说明只是路标，不是正文——写长了会喧宾夺主。
     """
 
-    term: str = Field(min_length=1)
-    keep: bool
-    type: PageType | None = Field(default=None, description="keep=True 时必填")
-    aliases: list[str] = Field(default_factory=list, description="别名，用于建双链与检索命中")
-    definition: str = Field(default="", description="一句话定义，写进页面开头")
-    links: list[str] = Field(default_factory=list, description="建议关联的其他页标题")
-    confidence: float = Field(ge=0.0, le=1.0, description="模型自评置信度，0~1")
+    target: str
+    note: str
 
-    @field_validator("term")
+    @field_validator("note")
     @classmethod
-    def _term_not_blank(cls, v: str) -> str:
-        s = v.strip()
-        if not s:
-            raise ValueError("term 不能是空白字符串")
-        return s
+    def _trim(cls, v: str) -> str:
+        return (v or "").strip()[:MAX_LINK_NOTE]
 
-    @field_validator("aliases", "links")
+
+class EvidenceRef(BaseModel):
+    """一条原文片段的出处（W4：让页面上的 [n] 有处可查）。
+
+    要点里的 [n] 指向「送模型时排第 n 位的那条片段」，不是去重后的笔记
+    序号——per_note=2 时一篇笔记贡献 2 条片段，两套编号对不上（Agent.md
+    实测：要点引 [5][6][7]，按笔记去重的列表只有 4 条）。所以 generate
+    把片段清单原样带出来，render 按同一顺序编号，n 永远能对上。
+    """
+
+    source: str
+    line: int = 0
+
+    @field_validator("source")
     @classmethod
-    def _lists_clean(cls, v: list[str]) -> list[str]:
-        return _clean_list(v)
-
-    @field_validator("definition")
-    @classmethod
-    def _definition_strip(cls, v: str) -> str:
-        return (v or "").strip()
-
-    @model_validator(mode="after")
-    def _kept_term_must_be_complete(self) -> "RefinedTerm":
-        """keep=True 的词必须能直接拿去建页：缺 type 或缺定义就没法建。
-
-        这里报的错会被 refine.py 原样拼进重试提示词（"你上一轮的输出里 term=微服务
-        缺 type 字段，请补齐"），所以错误信息要写成人能看懂的话，不要只说 validation failed。
-        """
-        if not self.keep:
-            return self
-        if self.type is None:
-            raise ValueError(f"keep=True 时必须给出 type（concept 或 entity），term={self.term}")
-        if not self.definition:
-            raise ValueError(f"keep=True 时必须给出 definition，term={self.term}")
-        return self
+    def _source_clean(cls, v: str) -> str:
+        v = (v or "").strip()
+        if not v:
+            raise ValueError("source 不能为空白字符串")
+        return v
 
 
 class WikiPage(BaseModel):
-    """渲染阶段的一页 Wiki（T5 产出，索引/双链/前端消费）。
+    """一个枢纽页的正文内容（T5b / W4：generate 的输出契约）。
 
-    注意与检索侧的页面对象区分：`kb_wiki.py` 里的候选字典是从「已有 Markdown 文件」
-    读出来的运行时快照（带 rel_path、hop、via 等检索路径信息）；这里的 WikiPage 是
-    「还没落盘的新页面草稿」，描述的是要写什么内容，不含任何文件路径——路径由
-    render.py 根据 title 和 page_type 决定（Wiki/concept/<title>.md）。
+    数据流位置：generate.generate_pages() 产出 {canonical: WikiPage}，
+    render.render(contents=...) 消费。没有它的页面只有一句话定义
+    （refine 给的那句），有它才有综述、要点和链接说明。
+
+    注意与检索侧的页面对象区分：kb_wiki.py 里的候选字典是从「已有 Markdown
+    文件」读出来的运行时快照（带 rel_path、hop、via 等检索路径信息）；
+    这里的 WikiPage 是「generate 刚产出、还没落盘的正文内容」，不含任何
+    文件路径——路径由 render.py 根据 canonical 和 type 决定。
 
     字段来历：
-      title    —— 页面文件名与双链目标，同名不同类靠 page_type 区分（Docker 概念页/实体页）
-      aliases  —— 别名要一起写进索引表，否则问"LLM"永远匹配不到"大语言模型"那一页
-      links    —— 出链（双链），由 refine 的 links 过滤后得到：只保留库里真实存在的页，
-                  防止生成指向空气的 [[不存在的页]]
-      sources  —— 来源笔记的相对路径，页面上要能点回原文（证据红线）
-      confidence —— 建这一页时的模型置信度，落在 front matter 里，低置信页可人工复核
+      canonical  —— 词条正名，也是 RefinedGroup 的键，两边靠它对上
+      summary    —— 综述（3-5 句、150 字内）；来源不足 2 篇时为空（不硬凑）
+      points     —— 关键要点，每条形如「结论（来源 [n]）」；n 由 generate._validate
+                    对照片段编号校验，引用不到出处的句子进不了这里
+      link_notes —— 每条相关链接的一句话说明；target 只能是给定的相关词条
+                    （防死链：模型自创的目标在 _validate 里被丢弃）
+      evidence   —— 送模型的片段清单（每条的笔记名 + 行号），要点 [n] 的
+                    对照表；渲染按同一顺序编号，n 永远有处可查
+      sources    —— 片段来源按送模型的顺序去重（evidence 的笔记去重版，
+                    给目录页等只要「涉及哪些笔记」的场合用）
     """
 
-    title: str = Field(min_length=1)
-    page_type: PageType
-    aliases: list[str] = Field(default_factory=list)
-    definition: str = Field(min_length=1)
-    links: list[str] = Field(default_factory=list)
-    sources: list[str] = Field(default_factory=list, description="来源笔记的 rel_path 列表")
-    confidence: float = Field(ge=0.0, le=1.0)
+    canonical: str = Field(min_length=1)
+    summary: str = ""
+    points: list[str] = Field(default_factory=list)
+    link_notes: list[LinkNote] = Field(default_factory=list)
+    sources: list[str] = Field(default_factory=list)
+    evidence: list[EvidenceRef] = Field(default_factory=list)
 
-    @field_validator("title")
+    @field_validator("canonical")
     @classmethod
-    def _title_not_blank(cls, v: str) -> str:
+    def _canonical_is_filename_safe(cls, v: str) -> str:
+        """与 RefinedGroup 同一条安全线：canonical 会变成 <canonical>.md。
+
+        正常流程里 canonical 来自已校验的 RefinedGroup，但这份契约也会
+        从缓存 JSON 里 model_validate 回来——缓存被手改或串库时，
+        这道校验是最后一道拦「写到目录外面」的墙。
+        """
         s = v.strip()
         if not s:
-            raise ValueError("title 不能是空白字符串")
-        # 文件名安全性：title 会直接变成 <title>.md，含路径分隔符会写到目录外面去。
-        # 这里只拦最危险的两种（路径分隔符），其余字符（中文、空格、点）都允许。
+            raise ValueError("canonical 不能为空白字符串")
         if "/" in s or "\\" in s:
-            raise ValueError(f"title 不能含路径分隔符：{s!r}")
+            raise ValueError(f"canonical 不能含路径分隔符（会变成文件名）：{s!r}")
         return s
 
-    @field_validator("aliases", "links", "sources")
+    @field_validator("summary")
     @classmethod
-    def _lists_clean(cls, v: list[str]) -> list[str]:
-        return _clean_list(v)
+    def _cap_summary(cls, v: str) -> str:
+        """超长时按句截断，绝不留半句。
 
-    @field_validator("definition")
-    @classmethod
-    def _definition_strip(cls, v: str) -> str:
-        s = (v or "").strip()
-        if not s:
-            raise ValueError("definition 不能为空")
-        return s
-
-    @model_validator(mode="after")
-    def _aliases_must_not_shadow_title(self) -> "WikiPage":
-        """别名里不能出现自己的标题。
-
-        原因：建双链时「标题」与「别名」都会被当作匹配目标，别名等于标题会在
-        索引表里留下两条指向同一页的记录，检索时同一页被召回两次、去重后候选数虚高。
-        这里直接剔掉，而不是报错——模型把 title 顺手写进 aliases 是很常见的无害冗余。
+        为什么要这样（实测打回来的）：直接 `[:150]` 会把综述切成
+        「它也是入门 Agent 开发必须顺利」这种断头句，读起来像页面坏了。
+        宁可少一句，也不能给半句。
         """
-        self.aliases = [a for a in self.aliases if a != self.title]
-        return self
+        s = (v or "").strip()
+        if len(s) <= MAX_SUMMARY:
+            return s
+        cut = s[:MAX_SUMMARY]
+        for i in range(len(cut) - 1, 0, -1):
+            if cut[i] in "。！？；":
+                return cut[: i + 1]
+        return cut.rstrip("，、,;； ") + "…"
+
+    @field_validator("points")
+    @classmethod
+    def _points_clean(cls, v: list[str]) -> list[str]:
+        return [p.strip() for p in v if p and p.strip()]
+
+    @field_validator("sources")
+    @classmethod
+    def _sources_clean(cls, v: list[str]) -> list[str]:
+        return _clean_list(v)

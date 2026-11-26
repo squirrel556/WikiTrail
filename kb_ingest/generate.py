@@ -38,7 +38,14 @@ from pathlib import Path
 from pydantic import BaseModel, Field, field_validator
 
 from kb_ingest.render import _mentions, _collect_sources
-from kb_ingest.schema import RefinedGroup
+from kb_ingest.schema import (
+    MAX_LINK_NOTE,
+    MAX_SUMMARY,
+    EvidenceRef,
+    LinkNote,
+    RefinedGroup,
+    WikiPage,
+)
 
 # 每页最多取多少条原文片段送模型。
 # 8 条足够看出这个词在库里怎么用；再多只是把 prompt 撑长，判断不会有增量。
@@ -47,12 +54,9 @@ MAX_EVIDENCE = 8
 # 片段截断长度：一句话前后各取一点，200 字大致覆盖完整语境。
 EVIDENCE_CHARS = 200
 
-# 综述上限与要点条数（用户定的：3-5 句、150 字内）
-MAX_SUMMARY = 150
+# 综述上限与链接说明上限（MAX_SUMMARY / MAX_LINK_NOTE）已随契约模型搬进
+# kb_ingest/schema.py（W4：WikiPage 的校验要用它们，定义跟着模型走）。
 MAX_POINTS = 5
-
-# 链接说明上限（用户定的 40 字，给 10 字余量防止因标点被判超）
-MAX_LINK_NOTE = 50
 
 # 单页输出上限
 MAX_OUTPUT_TOKENS = 1200
@@ -61,59 +65,12 @@ MAX_OUTPUT_TOKENS = 1200
 MIN_SOURCES_FOR_SUMMARY = 2
 
 
-class LinkNote(BaseModel):
-    """一条链接的说明：为什么这两页相关，40 字内。"""
-
-    target: str
-    note: str
-
-    @field_validator("note")
-    @classmethod
-    def _trim(cls, v: str) -> str:
-        return (v or "").strip()[:MAX_LINK_NOTE]
-
-
-class PageContent(BaseModel):
-    """一个页面的正文内容（T5b 产出，render 消费）。
-
-    字段来历：
-      summary    —— 综述，3-5 句；来源不足 2 篇时为空（不硬凑）
-      points     —— 关键要点，每条形如「结论（来源 [n]）」；n 由程序校验
-      link_notes —— 每条相关链接的一句话说明
-    """
-
-    canonical: str
-    summary: str = ""
-    points: list[str] = Field(default_factory=list)
-    link_notes: list[LinkNote] = Field(default_factory=list)
-    # 片段来源，按送模型的顺序排——要点里的 [n] 就指向这里第 n 条。
-    # 不存这个的话，页面上「[3]」和「来源笔记」列表第 3 条可能是两篇不同的文章。
-    sources: list[str] = Field(default_factory=list)
-
-    @field_validator("summary")
-    @classmethod
-    def _cap_summary(cls, v: str) -> str:
-        """超长时按句截断，绝不留半句。
-
-        为什么要这样（实测打回来的）：直接 `[:150]` 会把综述切成
-        「它也是入门 Agent 开发必须顺利」这种断头句，读起来像页面坏了。
-        宁可少一句，也不能给半句。
-        """
-        s = (v or "").strip()
-        if len(s) <= MAX_SUMMARY:
-            return s
-        cut = s[:MAX_SUMMARY]
-        for i in range(len(cut) - 1, 0, -1):
-            if cut[i] in "。！？；":
-                return cut[: i + 1]
-        return cut.rstrip("，、,;； ") + "…"
-
-
 @dataclass
 class GenerateStats:
-    pages: int = 0
+    pages: int = 0                # 实际产出的页面数（不是计划数）
     with_summary: int = 0
-    skipped_short: int = 0
+    skipped_short: int = 0        # 产出了页面但综述为空（来源不足，不硬凑）
+    skipped_no_evidence: int = 0  # 全库找不到原文片段，压根没送模型（W4 补）
     dropped_points: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
@@ -209,7 +166,7 @@ def _validate(
     evidence: list[dict],
     neighbors: list[str],
     allow_summary: bool,
-) -> tuple[PageContent, int]:
+) -> tuple[WikiPage, int]:
     """校验模型输出，返回 (内容, 被丢弃的要点数)。
 
     校验三件事：
@@ -244,8 +201,14 @@ def _validate(
     summary = str(payload.get("summary") or "").strip() if allow_summary else ""
     # 来源按片段顺序去重，供页面上 [n] 对照
     ordered_sources = list(dict.fromkeys(e["source"] for e in evidence))
-    return PageContent(canonical=canonical, summary=summary, points=points,
-                       link_notes=notes, sources=ordered_sources), dropped
+    # 片段清单原样带出（含行号）：页面上的 [n] 按这个顺序编号才有处可查
+    evidence_refs = [
+        EvidenceRef(source=e["source"], line=int(e.get("line") or 0))
+        for e in evidence
+    ]
+    return WikiPage(canonical=canonical, summary=summary, points=points,
+                    link_notes=notes, sources=ordered_sources,
+                    evidence=evidence_refs), dropped
 
 
 def generate_for_group(
@@ -256,7 +219,7 @@ def generate_for_group(
     *,
     source_count: int = 0,
     max_retries: int = 2,
-) -> tuple[PageContent, int, int]:
+) -> tuple[WikiPage, int, int]:
     """给一个词条生成正文，返回 (内容, 丢弃要点数, token 数)。
 
     参数 source_count：这个词在**全库**出现过几篇笔记（不是证据条数）。
@@ -298,7 +261,7 @@ def generate_pages(
     limit: int = 0,
     cfg: dict | None = None,
     progress: bool = True,
-) -> tuple[dict[str, PageContent], GenerateStats]:
+) -> tuple[dict[str, WikiPage], GenerateStats]:
     """批量生成正文，返回 ({canonical: 内容}, 运行账)。
 
     参数 only：只生成这些词条（调试用，挑代表性样本）；
@@ -313,8 +276,8 @@ def generate_pages(
     if limit:
         targets = targets[:limit]
 
-    results: dict[str, PageContent] = {}
-    stats = GenerateStats(pages=len(targets))
+    results: dict[str, WikiPage] = {}
+    stats = GenerateStats()
     t0 = time.time()
     # 全库来源数一次算好：用来判断"只有 1 篇来源就不写综述"，比看证据条数准
     all_sources = _collect_sources(groups, notes)
@@ -323,6 +286,8 @@ def generate_pages(
         g = groups[canonical]
         evidence = collect_evidence(canonical, g.aliases, notes)
         if not evidence:
+            # 不送模型（送了也只会编），但要记账——页面静默缺正文是看不见的降级
+            stats.skipped_no_evidence += 1
             continue
         neighbors = [x for x in g.links if x in groups]
         try:
@@ -345,6 +310,7 @@ def generate_pages(
             head = content.summary[:24] if content.summary else "（来源不足，不写综述）"
             print(f"  {i}/{len(targets)} {canonical} → {head}")
 
+    stats.pages = len(results)
     stats.elapsed_s = time.time() - t0
     return results, stats
 
@@ -370,7 +336,8 @@ def main(argv: list[str] | None = None) -> int:
     only = [s.strip() for s in args.only.split(",")] if args.only else None
     contents, stats = generate_pages(groups, notes, only=only, limit=args.limit)
 
-    print(f"\n生成 {len(contents)} 页 | 有综述 {stats.with_summary} | 来源不足 {stats.skipped_short}")
+    print(f"\n生成 {len(contents)} 页 | 有综述 {stats.with_summary} | 来源不足 {stats.skipped_short}"
+          f" | 找不到原文片段 {stats.skipped_no_evidence}")
     print(f"丢弃无出处要点 {stats.dropped_points} 条 | 失败 {len(stats.failures)}")
     print(f"耗时 {stats.elapsed_s:.1f}s")
 

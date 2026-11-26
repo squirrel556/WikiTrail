@@ -39,10 +39,11 @@ from pathlib import Path
 
 from kb_ingest.aggregate import collect
 from kb_ingest.blocks import write_knowledge_pages
+from kb_ingest.generate import generate_pages
 from kb_ingest.index_table import DEFAULT_DB, build_index
 from kb_ingest.refine import merge_by_alias, refine_terms
 from kb_ingest.render import _collect_sources, render
-from kb_ingest.schema import RefinedGroup
+from kb_ingest.schema import RefinedGroup, WikiPage
 from kb_parser import parse_markdown
 
 # 中间产物的落地目录（项目内，不进笔记库）。
@@ -62,6 +63,13 @@ PRICE_OUT_PER_M = 2.0
 TOKENS_IN_PER_TERM = 224
 TOKENS_OUT_PER_TERM = 200
 
+# 正文生成（W4 --with-bodies，默认开）每页的 token 消耗：
+#   输入 = 8 条片段（每条约 200 字）+ 提示词与相关词条，约 900；
+#   输出 = MAX_OUTPUT_TOKENS=1200 的常见回落值，取 700。
+# generate 是建库最贵的一段（每页一次 LLM 调用），同样宁可把话说重一点。
+GEN_TOKENS_IN_PER_PAGE = 900
+GEN_TOKENS_OUT_PER_PAGE = 700
+
 
 @dataclass
 class BuildStats:
@@ -76,6 +84,10 @@ class BuildStats:
     aliases: int = 0
     knowledge_pages: int = 0
     knowledge_blocks: int = 0
+    bodies: int = 0
+    bodies_reused: bool = False
+    gen_tokens: int = 0
+    gen_failures: int = 0
     elapsed_s: float = 0.0
     steps: list = field(default_factory=list)
 
@@ -104,6 +116,19 @@ def estimate_cost(n_terms: int) -> tuple[int, int, float]:
     """
     in_tok = n_terms * TOKENS_IN_PER_TERM
     out_tok = n_terms * TOKENS_OUT_PER_TERM
+    cost = in_tok / 1_000_000 * PRICE_IN_PER_M + out_tok / 1_000_000 * PRICE_OUT_PER_M
+    return in_tok, out_tok, cost
+
+
+def estimate_cost_generate(n_pages: int) -> tuple[int, int, float]:
+    """按页数估算正文生成的 token 与费用，返回 (输入 token, 输出 token, 元)。
+
+    为什么要单独估（W4）：generate 每页一次 LLM 调用，是全流程最贵的一段；
+    而且它发生在「精筛已确认」之后（笔记没变、组复用时也要跑），必须有自己的
+    费用确认门，不能蹭精筛那道——否则第二次带 --with-bodies 的构建会无声花钱。
+    """
+    in_tok = n_pages * GEN_TOKENS_IN_PER_PAGE
+    out_tok = n_pages * GEN_TOKENS_OUT_PER_PAGE
     cost = in_tok / 1_000_000 * PRICE_IN_PER_M + out_tok / 1_000_000 * PRICE_OUT_PER_M
     return in_tok, out_tok, cost
 
@@ -161,6 +186,7 @@ def build(
     rebuild: bool = False,
     limit: int = 0,
     yes: bool = False,
+    with_bodies: bool = True,
     db_path: Path = DEFAULT_DB,
     work_dir: Path = DEFAULT_WORK_DIR,
     progress=print,
@@ -172,6 +198,8 @@ def build(
     参数 rebuild：忽略缓存，从抽词开始重跑；
     参数 limit：只处理前 N 个词（调试/试跑用）；
     参数 yes：跳过费用确认（自动化用）；
+    参数 with_bodies：跑正文生成阶段（默认开）。关掉时页面只有一句话定义，
+        产物与 T5b 接入前完全一致——留给「不想花这笔钱」的场景；
     参数 db_path：索引库位置（库外）；
     参数 work_dir：中间产物目录（默认项目内 data/）。
     """
@@ -179,12 +207,13 @@ def build(
     t0 = time.time()
     state_path = work_dir / "build_state.json"
     groups_file = work_dir / "refined_groups.json"
+    total = 6 if with_bodies else 5  # 阶段总数：默认 6（正文生成占一阶段），--no-bodies 时 5
 
     notes = _read_notes(source)
     stats.notes = len(notes)
     if not notes:
         raise SystemExit(f"目录里没有 .md 文件：{source}")
-    progress(f"[1/5] 读入 {len(notes)} 篇笔记")
+    progress(f"[1/{total}] 读入 {len(notes)} 篇笔记")
 
     fp = _fingerprint(notes)
     state = _load_state(state_path)
@@ -200,14 +229,14 @@ def build(
         groups = _load_groups(groups_file)
         stats.reused = True
         stats.groups = len(groups)
-        progress(f"[2/5] 笔记内容未变（指纹 {fp[:8]}），复用已有 {len(groups)} 组，跳过精筛")
+        progress(f"[2/{total}] 笔记内容未变（指纹 {fp[:8]}），复用已有 {len(groups)} 组，跳过精筛")
     else:
         # ---------- 抽词 ----------
         terms = collect(notes)
         if limit:
             terms = dict(list(terms.items())[:limit])
         stats.terms = len(terms)
-        progress(f"[2/5] 抽出 {len(terms)} 个候选词")
+        progress(f"[2/{total}] 抽出 {len(terms)} 个候选词")
 
         in_tok, out_tok, cost = estimate_cost(len(terms))
         progress(f"      预计消耗约 {in_tok + out_tok:,} token（输入 {in_tok:,} / 输出 {out_tok:,}），"
@@ -221,7 +250,7 @@ def build(
         # ---------- 精筛 ----------
         t = time.time()
         kept, refine_stats = refine_terms(terms, progress=False)
-        progress(f"[3/5] 精筛完成：{len(kept)} 组（{refine_stats.ok_batches}/{refine_stats.batches} 批，"
+        progress(f"[3/{total}] 精筛完成：{len(kept)} 组（{refine_stats.ok_batches}/{refine_stats.batches} 批，"
                  f"{time.time() - t:.0f}s，token {refine_stats.input_tokens + refine_stats.output_tokens:,}）")
         if refine_stats.failed_batches:
             progress(f"      ⚠ {refine_stats.failed_batches} 批判定失败，已记入 data/refine_failed.jsonl")
@@ -229,7 +258,7 @@ def build(
         # ---------- 归并 ----------
         groups, merges = merge_by_alias(kept)
         stats.groups = len(groups)
-        progress(f"[4/5] 归并同义写法：{len(kept)} → {len(groups)} 组（合并 {len(merges)} 组）")
+        progress(f"[4/{total}] 归并同义写法：{len(kept)} → {len(groups)} 组（合并 {len(merges)} 组）")
 
         groups_file.parent.mkdir(parents=True, exist_ok=True)
         groups_file.write_text(json.dumps(
@@ -238,13 +267,70 @@ def build(
         _save_state(state_path, {"fingerprint": fp, "limit": limit, "groups": len(groups),
                                  "updated": time.strftime("%Y-%m-%d %H:%M:%S")})
 
+    # ---------- 正文生成（W4：T5b 孤儿模块接入，默认开） ----------
+    # 页面从「一句话定义 + 相关词列表」升级为「综述 + 要点 + 带说明的链接」。
+    # 为什么独立缓存：精筛的结果可以复用（笔记没变），但正文是首次接入，
+    # 存量库上第一次跑 --with-bodies 时组是复用的——缓存必须按同一指纹走，
+    # 否则每次构建都要把 223 页重新生成一遍。
+    contents: dict[str, WikiPage] | None = None
+    if with_bodies:
+        contents_file = work_dir / "page_contents.json"
+        cached = None
+        if contents_file.exists() and not rebuild:
+            try:
+                payload = json.loads(contents_file.read_text(encoding="utf-8"))
+                if payload.get("fingerprint") == fp:
+                    cached = payload
+            except (OSError, json.JSONDecodeError):
+                cached = None  # 缓存坏了就重新生成，不当失败
+        if cached is not None:
+            items = {c["canonical"]: WikiPage.model_validate(c) for c in cached.get("items", [])}
+            contents = items
+            stats.bodies = len(items)
+            stats.bodies_reused = True
+            progress(f"[5/{total}] 正文缓存命中（指纹 {fp[:8]}），复用 {len(items)} 页")
+        else:
+            targets = min(len(groups), limit) if limit else len(groups)
+            in_tok, out_tok, cost = estimate_cost_generate(targets)
+            progress(f"[5/{total}] 生成正文：{targets} 页，预计消耗约 {in_tok + out_tok:,} token"
+                     f"（输入 {in_tok:,} / 输出 {out_tok:,}），约 {cost:.2f} 元")
+            if not yes:
+                answer = input("      继续调用大模型？[y/N] ").strip().lower()
+                if answer not in ("y", "yes"):
+                    progress("已取消，没有花钱。")
+                    raise SystemExit(1)
+
+            t = time.time()
+            contents, gen_stats = generate_pages(groups, notes, limit=limit, progress=False)
+            stats.bodies = len(contents)
+            stats.gen_tokens = gen_stats.input_tokens + gen_stats.output_tokens
+            stats.gen_failures = len(gen_stats.failures)
+            progress(f"      正文 {len(contents)} 页（有综述 {gen_stats.with_summary} 页，"
+                     f"token {stats.gen_tokens:,}，{time.time() - t:.0f}s）")
+            if gen_stats.skipped_no_evidence:
+                progress(f"      ⚠ {gen_stats.skipped_no_evidence} 个词在全库找不到原文片段，"
+                         f"这些页只有一句话定义")
+            if gen_stats.failures:
+                shown = "、".join(f["term"] for f in gen_stats.failures[:5])
+                progress(f"      ⚠ {len(gen_stats.failures)} 页生成失败（{shown}），"
+                         f"这些页退回一句话定义")
+                if not contents:
+                    # 全部失败说明链路坏了（断网/欠费/模型故障），静默产出一库
+                    # 没正文的页面等于把故障藏起来——红线：不静默失败。
+                    raise SystemExit("正文生成全部失败，已中止（检查决策/生成模型可用性）")
+            contents_file.parent.mkdir(parents=True, exist_ok=True)
+            contents_file.write_text(json.dumps(
+                {"fingerprint": fp, "count": len(contents),
+                 "items": [c.model_dump() for c in contents.values()]},
+                ensure_ascii=False, indent=2), encoding="utf-8")
+
     # ---------- 渲染 ----------
     t = time.time()
-    rs = render(groups, notes, wiki_out)
+    rs = render(groups, notes, wiki_out, contents=contents)
     stats.pages = rs.pages
     stats.links = rs.cooccur_links
     stats.isolated = rs.isolated
-    progress(f"[5/5] 渲染 {rs.pages} 页，双链 {rs.cooccur_links} 条，"
+    progress(f"[{total}/{total}] 渲染 {rs.pages} 页，双链 {rs.cooccur_links} 条，"
              f"孤立 {rs.isolated} 页（{time.time() - t:.1f}s）")
 
     # ---------- 知识页（长文切块，2026-11-25 新增） ----------
@@ -274,7 +360,8 @@ def build(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="一条命令建库：抽词 → 精筛 → 归并 → 渲染 → 索引")
+    parser = argparse.ArgumentParser(
+        description="一条命令建库：抽词 → 精筛 → 归并 → 正文 → 渲染 → 索引")
     parser.add_argument("--source", required=True, help="笔记目录（只读）")
     parser.add_argument("--wiki-out", help="产物目录，默认 <source>/_wiki")
     parser.add_argument("--db", default=str(DEFAULT_DB), help="索引库路径（默认在笔记库外）")
@@ -283,6 +370,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--rebuild", action="store_true", help="忽略缓存，从抽词重跑")
     parser.add_argument("--limit", type=int, default=0, help="只处理前 N 个词（试跑用）")
     parser.add_argument("--yes", action="store_true", help="跳过费用确认")
+    # 正文生成默认开（W4）。--with-bodies 显式声明、--no-bodies 关闭，
+    # 两个共用同一个 dest；关掉后页面只有一句话定义，产物与接入前一致。
+    parser.add_argument("--with-bodies", dest="with_bodies", action="store_true", default=True,
+                        help="生成枢纽页正文（默认开；每页一次 LLM 调用，有独立费用门）")
+    parser.add_argument("--no-bodies", dest="with_bodies", action="store_false",
+                        help="跳过正文生成，页面只有一句话定义（省 token）")
     args = parser.parse_args(argv)
 
     src = Path(args.source)
@@ -291,8 +384,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     out = Path(args.wiki_out) if args.wiki_out else src / "_wiki"
-    build(src, out, rebuild=args.rebuild, limit=args.limit,
-          yes=args.yes, db_path=Path(args.db), work_dir=Path(args.work_dir))
+    build(src, out, rebuild=args.rebuild, limit=args.limit, yes=args.yes,
+          with_bodies=args.with_bodies, db_path=Path(args.db), work_dir=Path(args.work_dir))
     return 0
 
 
