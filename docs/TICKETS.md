@@ -1324,6 +1324,22 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 
 ---
 
+## W8 · 证据资格口径统一（✅ 已完成 2026-11-26，V2 整改第 9 票）
+
+> 票源：docs/WIKI-LINE-REFACTOR-V2.md §W8——「kb_query.py:544/:573 的内联判定统一到 kb_config.is_evidence_page。改口径前跑一次 5 题对照（两份判定的差异题数），差异写进票的执行记录。」
+
+**改口径前对照（真实库 data/kb_index.db，纯离线，无 LLM 依赖）**：
+- 全库扫描（比 5 题更强的上界——任何题的差异行必然先在这里出现）：files 表 329 行（目录页 2 行、空文件 0 行），内联判定 `not is_empty and note_type != "目录"` 与 is_evidence_page 的差异行数 = **0**。
+- 5 题对照（题取自 data/eval_cases_wiki.json 前 5 问：LLM / 大模型 / 检索增强生成 / 技能 / 向量化，走 KBSearch.search → related_pages 真实代码路径）：in_links + co_pages 共 227 条 is_evidence 标记，**差异 0 条**。
+- 结论：两份判定当前语义完全等价（kb_config.NON_EVIDENCE_NOTE_TYPES 只有「目录」+ 空文件一律排除），本次统一是消除两份真相源，**不是行为变更**——差异题数 0，检索结果逐字节不变。
+
+**改动**：
+- **kb_query.py**：import 行 `from kb_config import DB_PATH` → `from kb_config import DB_PATH, is_evidence_page`；:544（in_links 循环）与 :573（co_pages 循环）两处内联判定替换为 `is_evidence_page(row["note_type"], bool(row["is_empty"]))`。out_links 本就不带 is_evidence 标记（只标 target_is_empty），不动。
+
+**测试**：pytest **392 passed**（390 基线 + 新 tests/test_query_related.py 2 条：①related_pages 对目录页/空笔记/普通笔记的标记符合统一口径（目录 False、空 False、普通 True）；②monkeypatch spy 断言每条 is_evidence 都经 kb_config.is_evidence_page 单一入口发出（恰好 5 次调用、发出的标记与 spy 返回值按文档顺序一一对应））。
+
+---
+
 ## 建议节奏
 
 | 阶段 | Tickets | 产出 |

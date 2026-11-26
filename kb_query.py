@@ -13,7 +13,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from kb_config import DB_PATH
+from kb_config import DB_PATH, is_evidence_page
 from kb_parser import clean_display_text
 
 # ============== 查询解析参数 ==============
@@ -541,7 +541,7 @@ class KBSearch:
                 "rel_path": row["rel_path"],
                 "title": row["title"],
                 "note_type": row["note_type"],
-                "is_evidence": not bool(row["is_empty"]) and row["note_type"] != "目录",
+                "is_evidence": is_evidence_page(row["note_type"], bool(row["is_empty"])),
                 "line_no": row["line_no"],
             })
 
@@ -570,7 +570,7 @@ class KBSearch:
                 "rel_path": row["rel_path"],
                 "title": row["title"],
                 "note_type": row["note_type"],
-                "is_evidence": not bool(row["is_empty"]) and row["note_type"] != "目录",
+                "is_evidence": is_evidence_page(row["note_type"], bool(row["is_empty"])),
             })
 
         return {"out_links": out_links, "in_links": in_links, "co_pages": co_pages}
