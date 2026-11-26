@@ -201,3 +201,83 @@ def test_get_probability_reads_real_noul_wire_key():
     assert _get_probability({}) == 0.0
     assert _get_probability({"noul": "bad"}) == 0.0
     assert _get_probability(None) == 0.0
+
+
+# ---------- W5：读页摘要 = definition + 正文首段（pages.summary） ----------
+
+def make_db_with_bodies(tmp_path):
+    """带 pages.summary 列的库，字段与 kb_ingest.index_table 新 schema 一致。"""
+    db = tmp_path / "nav_body_test.db"
+    conn = sqlite3.connect(db)
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        "CREATE TABLE pages ("
+        "canonical TEXT PRIMARY KEY, page_path TEXT, page_type TEXT,"
+        "aliases TEXT, definition TEXT, summary TEXT, links TEXT, sources TEXT)"
+    )
+    pages = [
+        ("注意力机制", "概念/注意力机制.md", "concept", "[]",
+         "对序列各位置加权聚合的机制", "", '["RAG"]', "[]"),
+        ("RAG", "概念/RAG.md", "concept", "[]",
+         "检索增强生成", "把检索和生成拼起来：先查资料再回答，能缓解幻觉、可溯源。",
+         '["注意力机制", "向量检索"]',
+         '[{"rel_path": "notes/a.md", "start_line": 1, "end_line": 9}]'),
+        ("向量检索", "概念/向量检索.md", "concept", "[]",
+         "把文本变成向量后按距离找近邻", "用 embedding 表示文本，按向量距离找最相近的段落。",
+         "[]", "[]"),
+    ]
+    conn.executemany("INSERT INTO pages VALUES (?,?,?,?,?,?,?,?)", pages)
+    conn.commit()
+    conn.close()
+    return str(db)
+
+
+def test_digest_includes_body_and_definition(tmp_path):
+    """有正文综述时，state 里每页摘要是 definition + 正文首段，不是干巴巴的定义。"""
+    provider = FakeProvider([
+        # 选 p1 = RAG（fake_retrieve 的第二个候选，有综述的页）
+        {"answers": {"start_pages": {"choices": ["p1"]}}, "usage": {}},
+        {"answers": {"q1": {"probability": 0.9}, "q2": {"probability": 0.1}},
+         "usage": {}},
+    ])
+    state = navigate("RAG 是什么", provider=provider,
+                     retriever=fake_retrieve, db_path=make_db_with_bodies(tmp_path))
+    assert state.stop_reason == "证据足够"
+    hop_state = provider.calls[1]["state"]
+    read = {p["canonical"]: p["summary"] for p in hop_state["read_pages"]}
+    assert "检索增强生成" in read["RAG"]          # definition 部分
+    assert "先查资料再回答" in read["RAG"]        # 正文综述部分
+
+
+def test_legacy_db_without_summary_column(tmp_path):
+    """旧库（T6 时代建的无 summary 列）不炸：PRAGMA 探测缺列，退回 definition-only。"""
+    provider = FakeProvider([
+        {"answers": {"start_pages": {"choices": ["p1"]}}, "usage": {}},
+        {"answers": {"q1": {"probability": 0.9}, "q2": {"probability": 0.1}},
+         "usage": {}},
+    ])
+    state = navigate("RAG 是什么", provider=provider,
+                     retriever=fake_retrieve, db_path=make_db(tmp_path))
+    assert state.stop_reason == "证据足够"
+    hop_state = provider.calls[1]["state"]
+    read = {p["canonical"]: p["summary"] for p in hop_state["read_pages"]}
+    assert read["RAG"] == "检索增强生成"          # 与升级前行为完全一致
+
+
+def test_digest_body_only_page(tmp_path):
+    """definition 为空但综述在的页：摘要就是综述本身，不拼出前导空格。"""
+    db_path = make_db_with_bodies(tmp_path)
+    db = sqlite3.connect(db_path)
+    db.execute("UPDATE pages SET definition = '' WHERE canonical = 'RAG'")
+    db.commit()
+    db.close()
+    provider = FakeProvider([
+        {"answers": {"start_pages": {"choices": ["p1"]}}, "usage": {}},
+        {"answers": {"q1": {"probability": 0.9}, "q2": {"probability": 0.1}},
+         "usage": {}},
+    ])
+    navigate("RAG 是什么", provider=provider,
+             retriever=fake_retrieve, db_path=db_path)
+    hop_state = provider.calls[1]["state"]
+    read = {p["canonical"]: p["summary"] for p in hop_state["read_pages"]}
+    assert read["RAG"] == "把检索和生成拼起来：先查资料再回答，能缓解幻觉、可溯源。"

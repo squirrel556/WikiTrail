@@ -1267,6 +1267,26 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 
 ---
 
+## W5 · navigator 读页摘要升级：definition + 页面综述（✅ 已完成 2026-11-26，V2 整改第 6 票）
+
+> 票源：docs/WIKI-LINE-REFACTOR-V2.md §2 W5。navigator._read_pages 的页摘要从「definition 截 100 字」升级为「definition + 页面综述」，q1「证据够不够」的判断依据从 60 字定义升到真实正文摘要。
+
+**改动**：
+- **index_table.py**：pages 表新增 summary 列（TEXT NOT NULL DEFAULT ''，存 W4 generate 阶段产的页面综述）；build_index 签名加 bodies: dict[str, str] | None = None，INSERT 时写入。全量重建模式，无需迁移脚本。
+- **build.py**：索引阶段传 bodies = {canonical: page.summary}——WikiPage.summary 首次进索引库（W4 产的正文此前只落 md 渲染，机器检索层看不到）。
+- **navigator.py**：_load_page 用 PRAGMA table_info(pages) 探测 summary 列（旧库无此列自动退回 definition-only，不炸）；SELECT 动态加 summary，返回 dict 新键 "body"（两处 fallback 空 page dict 同步补 "body": ""）；_read_pages 的页摘要改走新函数 _page_digest(definition, body)＝definition 摘要 + 综述按句截断（BODY_SUMMARY_CHARS=200，综述 ≤150 留截断余量）；起始页候选卡仍 definition-only 60 字（起始页选对率不受本票影响）。
+
+**验收（离线真库 A/B，决策模型 lingdt-decision-1.1-27b）**：
+- 背景：DeepSeek chat API 当日 402 欠费（urllib 直接探针 HTTP 402 Payment Required），21 篇笔记临时建库两次失败（85 批精筛全挂，欠费态残缺响应体致 JSONDecodeError），改离线方案：拷真库 %LOCALAPPDATA%\kb_wiki\index.db → ALTER TABLE 加 summary 列 → data/page_contents.json 里 10 页真实 LLM 综述回填（注意力机制/PPO 空 summary 正好回归 definition-only 分支）。
+- A（新摘要 definition+综述）vs B（monkeypatch _page_digest 精确复现升级前）：**起始页选择一致 5/5**（全选对正名页）；收敛（证据足够且未降级）A=5/5、B=5/5，均 1 跳停步；A 每问 input 898–1138 token vs B 814–1006（综述使摘要略长 +60~130 tok/题）；B 的 RAG 题 1006 token 与 T28 早间真库基线完全一致（B 忠实复现升级前）；耗时 1.2–1.9 s/题。
+- 结论：票面两项验收全过——起始页选对率不变 ✓、真模型 5 问收敛率可测 ✓（5/5）。easy 题（「X 是什么」）1 跳即收敛，两种摘要无行为差异；综述摘要的价值要到多跳/对比题才可能体现，留 T11/T29 用难题量测（V2 不做清单：先拿数据）。
+
+**测试**：pytest **375 passed**（Wiki 线 369：366 基线 + 3 新增——test_navigator.py 综述进 state 摘要 / 旧库 7 列无 summary 列不炸退回 definition / definition 空时摘要＝综述本身；test_build.py 断言 summary 入库；另 6 条为 RAG 线语料副本票）。
+
+**已知问题**：本票无新缺陷。Chat API 402 欠费是外部账户状态非代码问题——充值后可建带正文的新库，再做更难的真库验收。
+
+---
+
 ## 建议节奏
 
 | 阶段 | Tickets | 产出 |

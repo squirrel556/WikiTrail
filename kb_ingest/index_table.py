@@ -93,13 +93,17 @@ def build_index(
     *,
     wiki_root: Path | None = None,
     sources: dict[str, list[str]] | None = None,
+    bodies: dict[str, str] | None = None,
 ) -> dict:
     """把页面集合写进索引表，返回统计。
 
     参数 groups：refine 的产出（键是 canonical）；
     参数 db_path：索引库路径（库外）；
     参数 wiki_root：产物根目录，用于写相对路径与校验文件是否存在；
-    参数 sources：{canonical: [源笔记 rel_path]}，不传则按群组自带字段写（历史产物里是空的）。
+    参数 sources：{canonical: [源笔记 rel_path]}，不传则按群组自带字段写（历史产物里是空的）；
+    参数 bodies：{canonical: 页面综述}，W4 的 generate 产出（WikiPage.summary）。
+      导航（navigator）读页摘要靠它把 definition 升级成 definition+正文首段；
+      不传则写空串，navigator 自动退回 definition-only（旧库行为）。
 
     为什么每次都全量重建而不是增量更新：
       223 条记录、重建不到 100 毫秒。增量要做 diff 与墓碑标记，复杂度远高于收益。
@@ -118,6 +122,7 @@ def build_index(
                 page_type TEXT NOT NULL,
                 degree    INTEGER NOT NULL,
                 definition TEXT NOT NULL,
+                summary   TEXT NOT NULL DEFAULT '',
                 aliases   TEXT NOT NULL,
                 links     TEXT NOT NULL,
                 sources   TEXT NOT NULL
@@ -148,9 +153,10 @@ def build_index(
                 stats["missing_pages"] += 1
 
             conn.execute(
-                "INSERT INTO pages (canonical, page_path, page_type, degree, definition, aliases, links, sources) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO pages (canonical, page_path, page_type, degree, definition, summary, aliases, links, sources) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (canonical, rel, g.type, len(g.links), g.definition,
+                 ((bodies or {}).get(canonical) or "").strip(),
                  json.dumps(g.aliases, ensure_ascii=False),
                  json.dumps(g.links, ensure_ascii=False),
                  json.dumps(

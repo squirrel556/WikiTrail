@@ -171,6 +171,13 @@ def test_bodies_rendered_into_pages(tmp_path, fake_pipeline):
     assert "（第 5 行）" in body                # 来源笔记按片段编号，[1] 有处可查
     assert (tmp_path / "work" / "page_contents.json").exists()
 
+    # W5：综述同时写进索引库 pages.summary，navigator 读页摘要靠它
+    import sqlite3
+    conn = sqlite3.connect(tmp_path / "idx.db")
+    row = conn.execute("SELECT summary FROM pages WHERE canonical = '甲'").fetchone()
+    conn.close()
+    assert row and row[0] == "甲的综述，两句话。"
+
 
 def test_bodies_cached_across_builds(tmp_path, fake_pipeline):
     """笔记没变时正文也复用——第二次构建不再调生成模型。"""

@@ -87,6 +87,7 @@ def navigate(
                     "page_type": "",
                     "aliases": [],
                     "definition": "",
+                    "body": "",
                     "links": [],
                     "sources": [],
                 }
@@ -336,12 +337,23 @@ def _load_page(conn, canonical: str) -> dict:
     if not canonical:
         return {}
 
+    # W5：pages 表新增 summary（页面综述，W4 generate 产出）。旧库（T6 时代
+    # 全量重建之前）没有这一列，PRAGMA 探测一次缺列就退回 definition-only，
+    # 不让导航因为一次升库直接炸掉。
+    has_summary = False
+    try:
+        has_summary = any(
+            r[1] == "summary" for r in conn.execute("PRAGMA table_info(pages)")
+        )
+    except Exception:
+        has_summary = False
     row = conn.execute(
         """
         SELECT canonical, page_path, page_type, aliases, definition, links, sources
+               {extra}
         FROM pages
         WHERE canonical = ?
-        """,
+        """.format(extra=", summary" if has_summary else ""),
         (canonical,),
     ).fetchone()
     if row is None:
@@ -371,6 +383,9 @@ def _load_page(conn, canonical: str) -> dict:
         "page_type": row["page_type"],
         "aliases": aliases,
         "definition": row["definition"] or "",
+        # W5：页面综述（正文首段）。缺列/空值时为空串，_read_pages 自动退回
+        # definition-only 摘要。
+        "body": (row["summary"] or "") if has_summary else "",
         "links": links,
         "sources": sources,
     }
@@ -396,7 +411,7 @@ def _read_pages(conn, pages: list[dict], visited: dict, evidence: list[dict], ho
         summaries.append(
             {
                 "canonical": canonical,
-                "summary": _summarize_definition(definition),
+                "summary": _page_digest(definition, page.get("body")),
                 "links": page.get("links", []) or [],
             }
         )
@@ -573,6 +588,30 @@ def _validate_choices(
     return legal, rejected
 
 
+def _page_digest(definition: str, body: str | None) -> str:
+    """definition + 正文首段合成一页摘要（W5）。
+
+    设计原因：q1（证据是否足够）此前只能看到 100 字定义摘要，模型对
+    「这页到底讲清了没有」的判断力不足；W4 之后页面有真实综述
+    （WikiPage.summary 建库时写进 pages.summary），把它按句截
+    BODY_SUMMARY_CHARS 拼进摘要，决策从「猜」变成「读过」。
+    body 为空（旧库 / 无正文页）时返回值与升级前完全一致。
+    """
+    head = _summarize_definition(definition)
+    body_text = (body or "").strip()
+    if not body_text:
+        return head
+    tail = _summarize_definition(body_text, limit=BODY_SUMMARY_CHARS)
+    if not tail:
+        return head
+    return f"{head} {tail}".strip() if head else tail
+
+
+# 正文首段进摘要的字数上限：综述本身 ≤150 字（schema MAX_SUMMARY），
+# 留 200 上限是给按句截断留余量，不额外膨胀 state。
+BODY_SUMMARY_CHARS = 200
+
+
 def _summarize_definition(definition: str, limit: int = 100) -> str:
     """
     把页面定义压成一句导航摘要。
@@ -619,6 +658,7 @@ def _collect_candidates(
                 "page_type": "",
                 "aliases": [],
                 "definition": "",
+                "body": "",
                 "links": [],
                 "sources": [],
             }
