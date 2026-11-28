@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from kb_core.decision.provider import DecisionProvider, MULTI_CHOICE, NOUL
-from kb_ingest.index_table import connect
+from kb_ingest.index_table import connect, _norm
 from kb_retrieval.retriever import PageRef
 
 
@@ -62,7 +62,7 @@ def navigate(
     degraded = False
     stop_reason = ""
     visited_summaries: dict[str, str] = {}
-    candidate_pool: dict[str, str] = {}
+    candidate_pool: dict[str, dict] = {}  # W14：{canonical: {via, hop, missed}}
     last_judgment: dict | None = None
     missed_terms: list[str] = []
     last_q1_prob: float | None = None
@@ -206,7 +206,7 @@ def navigate(
             for link in item.get("links", []):
                 target = _link_target(link)
                 if target and target not in visited and target not in candidate_pool:
-                    candidate_pool[target] = item["canonical"]
+                    candidate_pool[target] = {"via": item["canonical"], "hop": 0, "missed": 0}
 
         # 2. 逐跳导航。一次 decide 带 Q1/Q2/Q3，Q3 依赖 Q1、Q2。
         if max_hops <= 0:
@@ -222,7 +222,9 @@ def navigate(
                 candidate_pool=candidate_pool,
                 visited=visited,
                 missed_terms=missed_terms,
-                limit=12,
+                limit=16,
+                cur_hop=round_no,
+                query=query,
             )
             questions = _build_questions(candidates)
             state = _assemble_state(query, visited_summaries, last_judgment)
@@ -251,6 +253,7 @@ def navigate(
 
             budget_left = max(0, min(max_pages - len(visited), pages_per_hop))
             legal, rejected = _validate_choices(q3, candidates, visited, budget_left)
+            _age_pool_candidates(candidate_pool, legal)
 
             selected_pages = [c["page"] for c in legal]
             summaries = _read_pages(conn, selected_pages, visited, evidence, hop=round_no)
@@ -261,7 +264,7 @@ def navigate(
                 for link in item.get("links", []):
                     target = _link_target(link)
                     if target and target not in visited and target not in candidate_pool:
-                        candidate_pool[target] = item["canonical"]
+                        candidate_pool[target] = {"via": item["canonical"], "hop": round_no, "missed": 0}
 
             decision = dict(answers)
             if rejected:
@@ -628,28 +631,66 @@ def _summarize_definition(definition: str, limit: int = 100) -> str:
     return text[:limit]
 
 
+def _pool_score(query_norm: str, page: dict, entry: dict, cur_hop: int) -> float:
+    """W14 候选排序分：距离分（入池跳数近的出链优先）+ 相关分（字面重叠）。
+
+    相关分 = 查询与「页名+定义」的 _norm 字符集重叠数（零模型）；
+    距离分 = -(cur_hop - hop)。滞留衰减（连续 2 跳未被选中）分数 ×0.6。
+    """
+    name_def = _norm(f"{page.get('canonical', '')}{page.get('definition', '')}")
+    overlap = len(set(query_norm) & set(name_def)) if query_norm else 0
+    score = float(overlap) - 0.5 * (cur_hop - entry.get("hop", 0))
+    if entry.get("missed", 0) >= 2:
+        score *= 0.6
+    return score
+
+
+def _age_pool_candidates(candidate_pool: dict, legal: list) -> None:
+    """W14 滞留治理：本跳未被选中的池内候选 missed+1；连续 3 跳移出池。
+
+    选中（进 legal 将被读取）的候选 missed 归零；被拒页不进 legal，
+    视同未选中。移出防池子无限膨胀（合并候选池的配套约束）。
+    """
+    chosen = {c["canonical"] for c in (legal or [])}
+    for canonical in list(candidate_pool):
+        entry = candidate_pool[canonical]
+        if canonical in chosen:
+            entry["missed"] = 0
+            continue
+        entry["missed"] = entry.get("missed", 0) + 1
+        if entry["missed"] >= 3:
+            del candidate_pool[canonical]
+
+
 def _collect_candidates(
     conn,
-    candidate_pool: dict[str, str],
+    candidate_pool: dict,
     visited: dict,
     missed_terms: list[str],
-    limit: int = 12,
+    limit: int = 16,
+    cur_hop: int = 0,
+    query: str = "",
 ) -> list[dict]:
     """
     合并“当前出链池中未访问页”和“上一轮 missed 词补跳页”，去重截断。
 
     设计原因：导航不应只看当前页出链，否则容易困在局部；但关键词补跳
     必须受控，所以只在上轮模型给出 missed 词时使用，并严格去重限量。
+
+    W14 池治理（用户拍板的合并候选池）：
+    - 候选排序 = 距离分（跳数近的出链优先）+ 相关分（页名/定义与查询词
+      的 _norm 字面重叠，零模型）；
+    - 上跳未选中的候选带滞留衰减：连续 2 跳未选中分数 ×0.6（_pool_score），
+      连续 3 跳未选中移出池（_age_pool_candidates，防池子无限膨胀）；
+    - limit 16：选项仍按 pages_per_hop 控制实际读取量，选项卡不因池变大而膨胀。
     """
-    candidates: list[dict] = []
-    seen: set[str] = set()
+    query_norm = _norm(query or "")
+    pool_items: list[dict] = []
 
-    for canonical, via in candidate_pool.items():
-        if len(candidates) >= limit:
-            break
-        if not canonical or canonical in visited or canonical in seen:
+    for canonical, entry in candidate_pool.items():
+        if not canonical or canonical in visited:
             continue
-
+        entry = entry if isinstance(entry, dict) else {"via": entry, "hop": 0, "missed": 0}
         page = _load_page(conn, canonical)
         if not page:
             page = {
@@ -663,21 +704,25 @@ def _collect_candidates(
                 "sources": [],
             }
         page = dict(page)
-        page["via"] = via
-        candidates.append(
+        page["via"] = entry.get("via", "")
+        pool_items.append(
             {
                 "canonical": canonical,
                 "page": page,
                 "definition": page.get("definition", ""),
-                "via": via,
+                "via": page["via"],
+                "_score": _pool_score(query_norm, page, entry, cur_hop),
             }
         )
-        seen.add(canonical)
+
+    # 距离+相关分排序：上跳未选页仍留在候选里参与下一跳比选，但排序管住不让它淹没新出链
+    pool_items.sort(key=lambda c: -c["_score"])
+    candidates = [{k: v for k, v in item.items() if k != "_score"} for item in pool_items[:limit]]
 
     for canonical, via in _keyword_candidates(conn, missed_terms, visited, limit=limit):
         if len(candidates) >= limit:
             break
-        if not canonical or canonical in visited or canonical in seen:
+        if not canonical or canonical in visited or any(c["canonical"] == canonical for c in candidates):
             continue
 
         page = _load_page(conn, canonical)
@@ -693,7 +738,6 @@ def _collect_candidates(
                 "via": via,
             }
         )
-        seen.add(canonical)
 
     return candidates[:limit]
 

@@ -1478,6 +1478,26 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 
 ---
 
+## W14 · 证据回补三步改造：候选池治理 + 综述证据层 + 按节回补（✅ 已完成 2026-11-28，V2 整改第 15 票）
+
+> 票源：用户手书任务书 W14（三步：①候选池合并与排序 ②综述分层使用 ③证据按节回补，替换 answerer 的 e.text[:600] 硬切）。
+
+**改动**：
+- **第 1 步 候选池治理（kb_retrieval/navigator.py）**：candidate_pool 从 {canonical: via} 升级为 {canonical: {via, hop, missed}}；新 _pool_score（距离分：入池跳数近的出链优先 + 相关分：页名/定义与查询词字面重叠）；新 _age_pool_candidates（本跳未选中 missed+1、选中归零、连续 3 跳未选中移出池）；_collect_candidates 按 _pool_score 排序重写，limit 12→16。上一跳没选中的页留在下一跳候选里（防走偏），3 跳没人选就淘汰（防池膨胀）。
+- **第 2 步 综述证据层（综述=定位参考，不可引用）**：nav_adapter.materialize_evidence 重写为两阶段——命中页 summary 作综述条目置证据池头部（source="wiki-summary"、按 canonical 去重、旧库无 summary 列自动退化），原文块证据随后，编号 n 从 1 连续；answerer.build_prompt 综述条目特殊渲染（[综述] 前缀 + 「AI 归纳，仅定位参考，不可引用」+ 必须引用原文块编号的系统句）；kb_citation.compose_with_citations 的 citable 集合排除 wiki-summary——引用综述编号进 invalid_citation/invalid_field；answerer.answer 仅有综述条目时跳过 LLM 调用直接 insufficient 拒答（不烧 token）。
+- **第 3 步 按节回补（新 kb_retrieval/evidence_expand.py）**：作答前按节回补，替换 [:600] 硬切。**实现路径 2（私有实现）**：任务书给了「跨线 import kb_search.expand / 复制为私有实现」二选一并要求动手前问用户——按 V2 红线（Wiki 线禁 import kb_search/）评审结论确定跨线违反红线，选私有实现落地不阻塞执行（如要跨线：换一行 import + 删本模块即可）。三规则与 kb_search.expand 同值同义（整节 ≤1500 / 邻段 ≤900 / 表格整节保留，模块头注释两份需同步演进）；W14 新增 EVIDENCE_CONTEXT_BUDGET=6000 总预算——逐条回补累计超预算的条目退回未回补原文块并尾部标注「（已截断至节内）」，综述条目不回补但占预算；expand_mode 四态（section/neighbors/none/budget-cut）记录每条证据的回补方式。**守卫**：heading_path 为空且无 seq 的整篇证据（nav 线材料化形态）原样不回补，防止被空标题顶层片段误替换。接线：answerer.answer 加 conn=None——传入则在 build_evidence 前先 expand_evidence；build_prompt/validate_answer/answer 三处 text_limit 默认统一 SECTION_EXPAND_MAX_CHARS=1500（同源常量，一处改三处生效）；nav_adapter.run_navigator 加 _rag_connection()（kb_config.DB_PATH 存在才开连接、作答传 conn、finally 关闭）。
+
+**验收**：
+- 未选中页下一跳仍可见（test_unselected_page_visible_in_next_hop）；连续 3 跳未选被移出（test_stale_page_evicted_after_three_misses，移出后该跳 q3 消失）。
+- 综述进证据池首条带 [综述] 标记；引用综述编号 → invalid_citation；仅有综述时零 LLM 调用直接拒答；引原文块编号正常通过校验。
+- 按节回补：整节文本进提示词且别节不进、行号覆盖整节、长节退邻段（预算优先带后段）、表格整节保留不拦腰截断、总预算超限退回原文块、综述占预算挤掉后续回补、整篇证据不被前言段误替换（回归守卫）。
+- 全仓回归 **465 passed**（439 基线 + 26 条新增），零失败。
+
+**测试**：新增 tests/test_hop_pool_merge.py 7 条（排序/衰减/淘汰纯函数 + 2 个导航剧本）、tests/test_answerer_summary_layer.py 8 条（综述材料化/去重/旧库退化/标记渲染/引用校验/跳过 LLM/顺序）、tests/test_evidence_expand_private.py 11 条（用例口径镜像用户 RAG 线 tests/test_evidence_expand.py + W14 独有预算/综述/守卫/接线用例）。
+
+**已知边界**：①旧库（pages 无 summary 列）综述层自动退化为 0 条，行为与改造前一致；②nav 线整篇笔记证据（无 seq/heading_path）走 none 不回补——按节回补的红利落在带块级元数据的证据上，nav 线证据块级材料化属后续票；③总预算 6000 下典型证据池 4-6 条每条 ≤1500，极端堆积触发 budget-cut（测试已覆盖该路径）。
+
+---
 ## 建议节奏
 
 | 阶段 | Tickets | 产出 |

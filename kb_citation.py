@@ -58,15 +58,18 @@ def compose_with_citations(query: str, action: dict, evidence: list,
     """
     text = (action.get("answer") or "").strip()
     valid = {h["n"] for h in evidence}
+    # W14：综述条目（source="wiki-summary"）进上下文只作定位参考，不可被引用——
+    # citations 只允许指向原文块；模型引用综述编号视为无效引用（与提示词说明一致）。
+    citable = {h["n"] for h in evidence if h.get("source") != "wiki-summary"}
 
     # ① 文本里实际引用的编号（正则提取，去重排序）
     cited_all = sorted({int(n) for n in _CITE_RE.findall(text)})
-    used = [n for n in cited_all if n in valid]
-    invalid_text = [n for n in cited_all if n not in valid]
+    used = [n for n in cited_all if n in citable]
+    invalid_text = [n for n in cited_all if n not in citable]
 
     # ② used_evidence 字段里的编号也校验（模型可能字段填了但文本没写，或填了不存在的号）
     field_nums = _field_numbers(action)
-    invalid_field = [n for n in field_nums if n not in valid]
+    invalid_field = [n for n in field_nums if n not in citable]
 
     # W3①：拆成两个字段——「模型声明不足」与「零有效引用」是两件事；
     # 旧口径 or not used 会把拒答和漏引用混成一个布尔，评测分不清。

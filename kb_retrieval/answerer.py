@@ -24,6 +24,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 
 from kb_citation import compose_with_citations
+from kb_retrieval.evidence_expand import SECTION_EXPAND_MAX_CHARS, expand_evidence
 
 # 作答系统提示词：沿用 kb_agent 的动作协议（输出 action=answer 的 JSON、[n] 引用编号）。
 # 这里单独写一份，是因为 answerer 面向的是"已经检索好、只需归纳作答"的场景，
@@ -113,14 +114,28 @@ def build_evidence(evidence: list[dict]) -> list[Evidence]:
     return out
 
 
-def build_prompt(query: str, evidence: list[Evidence], *, text_limit: int = 600) -> list[dict]:
-    """组装发给回答模型的 messages。每条证据带编号与出处，正文按 text_limit 截断防超长。"""
-    lines = [f"问题：{query}", f"证据（编号全局唯一，均来自笔记原文，共 {len(evidence)} 条）："]
+def build_prompt(query: str, evidence: list[Evidence], *, text_limit: int = SECTION_EXPAND_MAX_CHARS) -> list[dict]:
+    """组装发给回答模型的 messages。每条证据带编号与出处，正文按 text_limit 截断防超长。
+
+    W14 综述分层：source="wiki-summary" 的条目是 AI 归纳的页面综述，只作定位参考，
+    渲染带「综述」标记且提示词明确告知不可引用；其余条目为笔记原文块。
+    """
+    has_summary = any(e.source == "wiki-summary" for e in evidence)
+    head = ("证据（编号全局唯一；标注（综述）的为 AI 归纳定位参考、不可引用，其余为笔记原文，"
+            f"共 {len(evidence)} 条）：") if has_summary else \
+           f"证据（编号全局唯一，均来自笔记原文，共 {len(evidence)} 条）："
+    lines = [f"问题：{query}", head]
     for e in evidence:
+        if e.source == "wiki-summary":
+            lines.append(f"[{e.n}] 《{e.title}》（综述：AI 归纳，仅定位参考）\n综述：{e.text[:text_limit]}")
+            continue
         loc = f"（{e.rel_path} 第 {e.start_line}-{e.end_line} 行）" if e.rel_path else ""
         lines.append(f"[{e.n}] 《{e.title}》{e.heading_path}{loc}\n原文：{e.text[:text_limit]}")
     lines.append("请输出 action=answer 动作 JSON：证据足够则归纳作答并标注 [n] 引用；"
                  "不足则 insufficient=true 且 answer 开头写「知识库未找到足够依据」。")
+    if has_summary:
+        lines.append("注意：标注（综述）的条目是 AI 归纳，只用于快速定位，结论必须引用原文块编号；"
+                     "引用综述编号视为无效引用。")
     return [
         {"role": "system", "content": ANSWER_SYSTEM_PROMPT},
         {"role": "user", "content": "\n\n".join(lines)},
@@ -131,7 +146,7 @@ def validate_answer(
     action: dict,
     evidence: list[Evidence],
     *,
-    text_limit: int = 600,
+    text_limit: int = SECTION_EXPAND_MAX_CHARS,
 ) -> AnswerResult:
     """校验模型作答：标记越界引用、生成可反查的引用列表。
 
@@ -166,19 +181,29 @@ def answer(
     *,
     llm=None,
     cfg=None,
-    text_limit: int = 600,
+    text_limit: int = SECTION_EXPAND_MAX_CHARS,
+    conn=None,
 ) -> AnswerResult:
     """作答主入口：接 RAG 证据 → 调回答模型 → 校验引用。
 
     参数 llm：可注入的回答函数（签名同 kb_llm.chat_completion），测试时用假函数零成本；
               None 时现场加载 kb_llm.chat_completion（真调用，花钱，先报费用确认）。
     参数 cfg：回答模型配置，llm 为 None 时必填（由 kb_llm.load_llm_config() 提供）。
-    参数 text_limit：单条证据拼进提示词的字数上限。
+    参数 text_limit：单条证据拼进提示词的字数上限（W14：默认与回补上限同源，
+              不再出现第二个硬编码的截断数）。
+    参数 conn：检索库连接（W14）；非 None 时先按节回补证据（expand_evidence，
+              总预算 EVIDENCE_CONTEXT_BUDGET），再组装提示词。
 
-    证据为空时不调模型（省钱），直接返回"未找到足够依据"。
+    证据为空时不调模型（省钱），直接返回"未找到足够依据"。W14 起同理：只剩综述
+    （定位参考、不可引用）而没有可引用的原文块时，同样不调模型直接拒答。
     """
+    if conn is not None:
+        # W14 第 3 步：证据按节回补（替换旧 [:600] 硬切）。在 build_evidence 之前
+        # 的字典阶段做（expand_evidence 的输入输出都是证据字典，形状天然对齐），
+        # 功能上即任务书要求的「build_evidence 之后、build_prompt 之前」完成回补。
+        evidence = expand_evidence(conn, evidence)
     ev = build_evidence(evidence)
-    if not ev:
+    if not ev or not any(e.source != "wiki-summary" for e in ev):
         return AnswerResult(text="知识库未找到足够依据：本次检索没有可用原文证据。",
                             insufficient=True, no_valid_citation=True)  # 模型没跑，只有程序判定
 

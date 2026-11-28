@@ -146,23 +146,50 @@ def materialize_evidence(state: NavState, *, db_path, vault_root=None) -> list:
     永不作为证据——证据一律取该页面 sources 指向的原始笔记正文。
     同一笔记只进证据池一次（去重保序）；无 sources 的页面兜底读 _wiki 页文件本身，
     如实标注 source="wiki_page"。
+    W14 综述分层：命中页的 LLM 综述（pages.summary）作为首条证据进入证据池
+    （source="wiki-summary"），只作定位参考、不作引用依据——kb_citation 与
+    answerer 对综述编号一律视为不可引用（引用即无效）。旧库无 summary 列时
+    自动退化，不带综述。
     """
     vault = Path(vault_root or VAULT_ROOT)
     conn = connect(db_path)
     try:
+        has_summary = "summary" in [
+            r[1] for r in conn.execute("PRAGMA table_info(pages)").fetchall()
+        ]
+        select = "SELECT canonical, page_path, page_type, sources"
+        if has_summary:
+            select += ", summary"
         pages = {
             row["canonical"]: row
-            for row in conn.execute(
-                "SELECT canonical, page_path, page_type, sources FROM pages"
-            )
+            for row in conn.execute(select + " FROM pages")
         }
     finally:
         conn.close()
 
-    out, seen_rel = [], set()
+    # W14：综述条目（定位参考）与原文块证据分开收集，最后综述在前、统一编号
+    summary_items, seen_summary = [], set()
+    block_items, seen_rel = [], set()
     for ph in state.evidence:
         canonical = ph.get("canonical") or ""
         row = pages.get(canonical)
+        if has_summary and canonical and canonical not in seen_summary:
+            text = str((row["summary"] if row is not None else "") or "").strip()
+            if text:
+                seen_summary.add(canonical)
+                rel = _norm_rel(row["page_path"]) if row is not None else canonical
+                summary_items.append({
+                    "n": 0,  # 由本函数统一连续编号
+                    "text": text,
+                    "rel_path": rel,
+                    "abs_path": str(vault / rel) if rel else "",
+                    "start_line": 0,
+                    "end_line": 0,
+                    "title": canonical,
+                    "heading_path": "",
+                    "score": 0.0,
+                    "source": "wiki-summary",
+                })
         sources = [
             s for s in (_decode(row["sources"], []) if row is not None else [])
             if _norm_rel(s)
@@ -174,8 +201,10 @@ def materialize_evidence(state: NavState, *, db_path, vault_root=None) -> list:
         if item is None or item["rel_path"] in seen_rel:
             continue
         seen_rel.add(item["rel_path"])
-        item["n"] = len(out) + 1
-        out.append(item)
+        block_items.append(item)
+    out = summary_items + block_items
+    for i, item in enumerate(out, start=1):
+        item["n"] = i
     return out
 
 
@@ -429,6 +458,21 @@ def with_rag_fallback(query, response, rag_result, *, note="没有专门页面�
     return out
 
 
+def _rag_connection():
+    """W14：RAG 检索库连接（证据按节回补要查 chunks/files 表）。
+
+    库文件缺失或打开失败时返回 None——回补自动跳过，导航主链路不受影响。
+    """
+    try:
+        import sqlite3
+        from kb_config import DB_PATH
+        if not Path(DB_PATH).exists():
+            return None
+        return sqlite3.connect(DB_PATH)
+    except Exception:
+        return None
+
+
 def run_navigator(query, *, provider, db_path, retriever=None, llm=None, cfg=None,
                   vault_root=None, model_name=None, max_hops=3, max_pages=8,
                   pages_per_hop=2):
@@ -444,6 +488,13 @@ def run_navigator(query, *, provider, db_path, retriever=None, llm=None, cfg=Non
         return state, to_response(state, answer=None, evidence=[], db_path=db_path,
                                   model_name=model_name)
     evidence = materialize_evidence(state, db_path=db_path, vault_root=vault_root)
-    answer_result = answer_with_citations(query, evidence, llm=llm, cfg=cfg)
+    # W14 第 3 步：作答前按节回补证据（expand_evidence 走 RAG 库的 chunks 表）
+    rag_conn = _rag_connection()
+    try:
+        answer_result = answer_with_citations(query, evidence, llm=llm, cfg=cfg,
+                                               conn=rag_conn)
+    finally:
+        if rag_conn is not None:
+            rag_conn.close()
     return state, to_response(state, answer=asdict(answer_result), evidence=evidence,
                                db_path=db_path, model_name=model_name)
