@@ -86,7 +86,10 @@ def build(db_path, out_path) -> dict:
 
     conn = connect(db_path)
     try:
-        rows = conn.execute("SELECT canonical, aliases, definition FROM pages").fetchall()
+        # W13：W5 之前建的旧库没有 summary 列，先探测再决定取不取（与 navigator._load_page 同款手法）
+        has_summary = any(r["name"] == "summary" for r in conn.execute("PRAGMA table_info(pages)"))
+        sql = "SELECT canonical, aliases, definition" + (", summary" if has_summary else "") + " FROM pages"
+        rows = conn.execute(sql).fetchall()
     finally:
         conn.close()
     if not rows:
@@ -102,7 +105,11 @@ def build(db_path, out_path) -> dict:
         #   只编码「智能体」三个字时，查「那个能自己干活的AI」相似度不到 0.5，召回失败；
         #   拼上「能自主规划、调用工具并执行任务」之后，语义对得上了。
         #   名字负责"叫什么"，定义负责"是什么"，两者都要。
-        texts.append(" ".join(filter(None, [r["canonical"], *aliases, r["definition"]])))
+        # W13 再拼综述前 200 字：起始页路 B（claim_hits）拿「换说法的问题」对综述做语义匹配，
+        # 综述讲"这页都讲了什么"，比一句话定义更能接住口语问法。
+        #   summary 为空（旧库 / W4 之前建的页）时 filter(None) 自然跳过，退化为原编码，不特判。
+        summary = r["summary"] if "summary" in r.keys() else ""
+        texts.append(" ".join(filter(None, [r["canonical"], *aliases, r["definition"], (summary or "")[:200]])))
 
     matrix = np.asarray(embed_texts(texts), dtype=np.float32)
     np.savez(out_path, names=np.array(names, dtype=object), matrix=matrix, allow_pickle=True)

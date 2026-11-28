@@ -17,9 +17,12 @@ import sqlite3
 from pathlib import Path
 
 import jieba
+import numpy as np
 
 from kb_config import DB_PATH
-from kb_ingest.index_table import DEFAULT_DB as WIKI_INDEX_DB
+from kb_ingest.index_table import DEFAULT_DB as WIKI_INDEX_DB, lookup
+from kb_retrieval import vectors
+from kb_retrieval.terms import extract_query_terms
 
 # TERM_STOPWORDS：问题里高频但无区分度的词，参与打分只会把泛泛的页面顶上来。
 TERM_STOPWORDS = {
@@ -293,7 +296,162 @@ class WikiSearch:
         return out
 
 
-# ============== 起始页候选（T28：navigator 的默认粗筛）==============
+# ============== 起始页候选（W13：三路粗筛 A 直搜 / C 原文兜底 / B 综述向量）==============
+
+# 路 A 每个词项最多取几页（W13 任务书：别名精确优先于 LIKE，每词取前 3）。
+DIRECT_PER_TERM = 3
+
+# 路 B 的相对门槛：Top1 至少比 Top2 高 15% 才算「模型分得清」，达不到整段丢弃。
+# 与 vectors.search 的 RELATIVE_CUTOFF=0.93（「分不清就都交出去」）语义相反：
+# 起始页这里要的是「有把握才交」——语义候选排最后补位，乱猜不如不补。
+CLAIM_RATIO = 1.15
+CLAIM_TOP_K = 3
+
+# claim 文本的停用词：在 TERM_STOPWORDS（打分那份）基础上补疑问框架词。
+# 为什么本地再写一份而不是复用 terms 的表：两份口径会各自演化
+# （这里管「哪些词不进语义编码文本」），混用反而说不清谁影响了谁。
+CLAIM_STOPWORDS = set(TERM_STOPWORDS) | {
+    "吗", "呢", "啊", "么", "说说", "讲讲", "聊聊", "介绍", "解释",
+    "定义", "指", "是指", "属于", "关系", "区别", "时候",
+    "什么", "一种", "什么样", "怎么", "怎样",
+}
+
+
+class _LazyVectorStore:
+    """默认检索库的向量底座代理：首次真正 search 才建 KBVectorStore。
+
+    W13 顺手修复：page_candidates 构造 WikiSearch 时从不传 vector，
+    fuse 的语义通道（vec_score / W_VECTOR）一直空转。这里只在**默认 RAG 库**
+    分支接入（QDRANT_PATH 与 DB_PATH 配对；测试传临时 search_db 时不接，
+    保持纯文本、零 qdrant 接触）。
+    为什么是代理而不是构造即建：KBVectorStore.__init__ 会打开 Qdrant 本地目录
+    （持文件锁），检索词命中充足时根本不需要语义路——推迟到首次 search 才付这个钱。
+    """
+
+    def __init__(self):
+        self._store = None
+
+    def search(self, query: str, limit: int = 10, note_type=None) -> list:
+        if self._store is None:
+            from kb_vector import KBVectorStore
+
+            self._store = KBVectorStore()
+        return self._store.search(query, limit=limit, note_type=note_type)
+
+
+# 进程级单例：同一进程内 Wiki 线只开一个底座实例。
+# 已知边界（TICKETS W13）：kb_answer 自建实例不共享时，两条线各开一个
+# QdrantClient 指向同一本地目录可能触发目录锁冲突；RAG 线收编同一单例后消除。
+_LAZY_VECTOR = _LazyVectorStore()
+
+
+def _claim_text(query: str) -> str:
+    """把问句剥掉疑问框架词，剩实词串——路 B 的编码文本（分词用 jieba，与打分同源）。"""
+    kept = [w for w in jieba.lcut(query or "")
+            if w.strip() and w not in CLAIM_STOPWORDS and not w.isdigit()]
+    return "".join(kept)
+
+
+def claim_hits(query: str, *, db_path=None, vector_path=None,
+               top_k: int = CLAIM_TOP_K, min_score=None,
+               ratio: float = CLAIM_RATIO) -> list:
+    """路 B：查询句（剥疑问词后）与每页综述向量比对，返回 [(canonical, 余弦)]。
+
+    门槛两层（与 vectors 模块三条硬约束同一精神）：
+      绝对下限 min_score（缺省 vectors.MIN_SCORE）：低于它说明八竿子打不着；
+      相对门槛 ratio（缺省 1.15，W13 任务书指定）：Top1 不足 Top2 的 1.15 倍
+      说明模型分不清，**整段丢弃**。
+    向量文件不存在（没跑过建库/向量化）或损坏时安静缺席返回 []，
+    不拖垮另外两路。别名不走向量（短文本歧义大，只走路 A）。
+    """
+    from kb_vector import embed_texts
+
+    text = _claim_text(query)
+    if not text:
+        return []
+    db = db_path or WIKI_INDEX_DB
+    vp = Path(vector_path) if vector_path else Path(db).with_name("entity_vectors.npz")
+    if not vp.exists():
+        return []
+    import pickle
+
+    try:
+        names, matrix = vectors.load(vp)
+    except (OSError, KeyError, ValueError, pickle.UnpicklingError):
+        # 坏 npz（np.load allow_pickle 路径抛 UnpicklingError）安静缺席
+        return []
+    if not names or matrix is None or len(matrix) == 0:
+        return []
+
+    floor = vectors.MIN_SCORE if min_score is None else float(min_score)
+    qv = np.asarray(embed_texts([text])[0], dtype=np.float32)
+    sims = (matrix @ qv) / (np.linalg.norm(matrix, axis=1) * (np.linalg.norm(qv) + 1e-9) + 1e-9)
+    order = np.argsort(-sims)[: max(top_k, 1)]
+    top1 = float(sims[order[0]])
+    if top1 < floor:
+        return []
+    if len(order) >= 2 and top1 < ratio * float(sims[order[1]]):
+        return []
+    # floor 逐条生效：Top1 过下限只说明「这路有戏」，低分尾巴（< MIN_SCORE）
+    # 仍是八竿子打不着，别让它们借 top1 的光混进起始页候选。
+    return [(names[i], float(sims[i])) for i in order if float(sims[i]) >= floor]
+
+
+def page_direct_hits(query: str, *, db_path=None,
+                     limit_per_term: int = DIRECT_PER_TERM) -> list:
+    """路 A：关键词直搜页面——正名/别名（alias_index）+ 定义前 120 字，全部直接命中页。
+
+    与路 C 的本质区别：A 查 Wiki 页自己的表（pages / alias_index），
+    不再绕「搜原始笔记 → 反查引用它的页面」那条路。
+    分词复用 kb_retrieval.terms.extract_query_terms（建库同款口径，不重写）。
+    正名与别名匹配由 index_table.lookup 的三层完成（整句精确 / 词块精确 /
+    双向包含——canonical 本身就在 alias_index 里，页名场景天然覆盖）；
+    定义包含是本函数补的一条 LIKE。
+    返回 [{canonical, via}]：via 为 "alias-index"（正名/别名精确或包含）或
+    "page-name"（定义前 120 字包含）；同一页取更强的来路，别名精确优先于 LIKE。
+    """
+    db = db_path or WIKI_INDEX_DB
+    terms = extract_query_terms(query)
+    if not terms:
+        return []
+
+    found: dict = {}
+
+    def _keep(canonical: str, via: str) -> None:
+        prev = found.get(canonical)
+        if prev is None:
+            found[canonical] = {"via": via}
+        elif via == "alias-index" and prev["via"] != "alias-index":
+            prev["via"] = via
+
+    conn = sqlite3.connect(str(db))
+    conn.row_factory = sqlite3.Row
+    try:
+        for term in terms:
+            # ① 正名/别名（别名精确优先）
+            try:
+                alias_rows = lookup(term, db, limit=limit_per_term)
+            except sqlite3.Error:
+                # 旧库/最小测试库可能没建 alias_index 表：别名路安静缺席，
+                # 定义 LIKE 与另外两路照常（路 C 的兜底价值正在这里）。
+                alias_rows = []
+            for row in alias_rows:
+                _keep(row["canonical"], "alias-index")
+            # ② 定义前 120 字包含：词没对上名字时，「按用途描述」也能找到页
+            remain = limit_per_term - len(alias_rows)
+            if remain <= 0:
+                continue
+            pat = "%" + _escape_like(term) + "%"
+            for row in conn.execute(
+                "SELECT canonical FROM pages "
+                "WHERE substr(definition, 1, 120) LIKE ? ESCAPE '\\' LIMIT ?",
+                (pat, remain),
+            ).fetchall():
+                _keep(row["canonical"], "page-name")
+    finally:
+        conn.close()
+    return [{"canonical": c, "via": v["via"]} for c, v in found.items()]
+
 
 def _norm_rel(path) -> str:
     """把 sources 里的 Windows 反斜杠路径归一成与检索结果一致的正斜杠形式。"""
@@ -322,20 +480,26 @@ def _stem_without_volume(rel: str) -> str:
 
 
 def page_candidates(query: str, db_path=None, search_db=None, limit: int = 10) -> list:
-    """起始页候选：把 WikiSearch 的文件级命中映射为导航页面（canonical 级）。
+    """起始页候选（navigator 的默认粗筛）：三路合并，全部命中页面（canonical 级）。
 
-    这是 navigator 的默认粗筛（T28 接线第 2 点），两份起始页候选从此收敛为一份：
-      1. 直接命中 —— 命中文件是概念/实体页（_wiki/概念|实体/xxx.md），
-         canonical = 文件名去扩展名（即 pages 表里的正名）；
-      2. 反向命中 —— 命中的是原始笔记或其分卷知识页（…·01.md 剥后缀回到笔记），
-         反查 pages.sources 引用该笔记的页面。
-    全程只查索引库与检索器，零模型调用。返回形状对齐 navigator 的
-    retrieve() 契约：[{canonical, page_path, page_type, definition, via}]，
-    definition 供起始页选择题的 criteria 使用。
+    W13 三路，顺序即优先级（字面最可靠在前，语义噪声大排最后补位）：
+      路 A 关键词直搜页 —— 页名/别名（alias_index，别名精确优先）+定义前 120 字，
+          直接命中页面本身，不再绕「搜笔记→反查引用它的页面」；
+      路 C 原文兜底 —— WikiSearch 文件级检索（FTS/LIKE/标题/双链别名），
+          命中 _wiki 页直接取正名，命中原始笔记/分卷知识页时保留既有反查逻辑；
+      路 B 综述向量 —— 查询句（剥疑问框架词）vs 每页综述向量（claim_hits），
+          Top1 不足 Top2 的 1.15 倍整路丢弃（分不清就不交）。
+    同名去重取先到者（先到=优先级更高），via 串接记录全部来路（"a+b"）；
+    合计不足 limit 三路互相补位，超出按优先级截断。零模型调用
+    （路 B 的本地 embed 不是 LLM）。返回形状对齐 navigator 的 retrieve() 契约：
+    [{canonical, page_path, page_type, definition, via}]，definition 供起始页
+    选择题的 criteria 使用。
 
     两个库各司其职（解耦边界，不共享连接）：
-      db_path  —— Wiki 索引库（pages 表：正名/出边/sources），默认 kb_wiki/index.db；
+      db_path  —— Wiki 索引库（pages/alias_index 表），默认 kb_wiki/index.db；
       search_db —— 文件级检索库（chunks_fts/files 等），默认 kb_config.DB_PATH。
+      默认检索库分支顺手把向量底座接进 WikiSearch（W13 前 fuse 的语义通道
+      一直空转）；传自定义 search_db 时保持纯文本、零 qdrant 接触（测试友好）。
     """
     db = db_path or WIKI_INDEX_DB
     conn = sqlite3.connect(str(db))
@@ -365,38 +529,64 @@ def page_candidates(query: str, db_path=None, search_db=None, limit: int = 10) -
                 if canonical not in bucket[key]:
                     bucket[key].append(canonical)
 
-    out, seen = [], set()
+    out: list = []
+    via_map: dict = {}
 
     def _add(canonical: str, via: str) -> None:
         row = page_rows.get(canonical)
-        if row is None or canonical in seen:
+        if row is None:
             return
-        seen.add(canonical)
-        out.append({
-            "canonical": canonical,
-            "page_path": row["page_path"] or canonical,
-            "page_type": row["page_type"] or "",
-            "definition": row["definition"] or "",
-            "via": via,
-        })
+        prev = via_map.get(canonical)
+        if prev is None:
+            via_map[canonical] = via
+            out.append({
+                "canonical": canonical,
+                "page_path": row["page_path"] or canonical,
+                "page_type": row["page_type"] or "",
+                "definition": row["definition"] or "",
+                "via": via,
+            })
+        elif via and via not in prev.split("+"):
+            # 同页被多路命中：条目不重复出现，via 串接记录全部来路
+            via_map[canonical] = prev + "+" + via
+            for item in out:
+                if item["canonical"] == canonical:
+                    item["via"] = via_map[canonical]
+                    break
 
-    searcher = WikiSearch(search_db) if search_db is not None else WikiSearch()
-    for hit in searcher.retrieve(query, limit=max(limit * 3, 12)):
+    # ---- 路 A：关键词直搜页（页名/别名/定义前 120 字，字面最可靠）----
+    for hit in page_direct_hits(query, db_path=db):
         if len(out) >= limit:
             break
-        rel = _norm_rel(hit.get("rel_path") or "")
-        if rel.startswith("_wiki/概念/") or rel.startswith("_wiki/实体/"):
-            _add(Path(rel).stem, "直接命中")
-            continue
-        # 原始笔记或其分卷知识页：剥掉 ·NN 后缀回到笔记，再反查引用它的页面
-        # （一篇高频笔记可能被几十个页面引用，逐页 _add 前先检查上限，避免单条命中炸破 limit）
-        basename = _stem_without_volume(rel) + ".md"
-        for canonical in basename_to_pages.get(basename, []):
+        _add(hit["canonical"], hit["via"])
+
+    # ---- 路 C：原文兜底（FTS/LIKE/标题/双链别名；命中笔记时反查引用它的页面）----
+    if len(out) < limit:
+        searcher = WikiSearch(search_db) if search_db is not None else WikiSearch(vector=_LAZY_VECTOR)
+        for hit in searcher.retrieve(query, limit=max(limit * 3, 12)):
             if len(out) >= limit:
                 break
-            _add(canonical, "笔记反向")
-        for canonical in note_to_pages.get(rel, []):
+            rel = _norm_rel(hit.get("rel_path") or "")
+            if rel.startswith("_wiki/概念/") or rel.startswith("_wiki/实体/"):
+                _add(Path(rel).stem, "直接命中")
+                continue
+            # 原始笔记或其分卷知识页：剥掉 ·NN 后缀回到笔记，再反查引用它的页面
+            # （一篇高频笔记可能被几十个页面引用，逐页 _add 前先检查上限，避免单条命中炸破 limit）
+            basename = _stem_without_volume(rel) + ".md"
+            for canonical in basename_to_pages.get(basename, []):
+                if len(out) >= limit:
+                    break
+                _add(canonical, "笔记反向")
+            for canonical in note_to_pages.get(rel, []):
+                if len(out) >= limit:
+                    break
+                _add(canonical, "笔记反向")
+
+    # ---- 路 B：综述向量补位（换说法的问题；Top1 分不清 Top2 就整段丢弃）----
+    if len(out) < limit:
+        for canonical, _score in claim_hits(query, db_path=db):
             if len(out) >= limit:
                 break
-            _add(canonical, "笔记反向")
+            _add(canonical, "语义")
+
     return out

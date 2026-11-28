@@ -52,6 +52,12 @@ def make_wiki_db(tmp_path):
          "智能体可调用的能力模块。", "[]", "[]", "[]"),
     ]
     conn.executemany("INSERT INTO pages VALUES (?,?,?,?,?,?,?,?)", rows)
+    # W13：真实索引库都带 alias_index（canonical 本身也在里面），fixture 补齐贴近真实
+    conn.execute("CREATE TABLE alias_index (norm TEXT, canonical TEXT, PRIMARY KEY (norm, canonical))")
+    conn.executemany(
+        "INSERT OR IGNORE INTO alias_index VALUES (?,?)",
+        [("智能体", "智能体"), ("rag", "RAG"), ("工具调用", "工具调用")],
+    )
     conn.commit()
     conn.close()
     return db_path
@@ -105,15 +111,20 @@ def test_page_candidates_direct_and_reverse(tmp_path, monkeypatch):
          "title": "rag知识页"},
     ])
     out = page_candidates("智能体", db_path=db_path)
-    # 笔记反向：notes\agent-a.md（反斜杠归一后）被「智能体」的 sources 引用
+    # W13 三路：路 A 别名表直搜「智能体」正名页（头名），同一页又被路 C 笔记反查
+    # 命中 -> via 串接（notes\agent-a.md 的反斜杠归一后是「智能体」的 sources）
     assert out[0]["canonical"] == "智能体"
-    assert out[0]["via"] == "笔记反向"
+    assert out[0]["via"] == "alias-index+笔记反向"
     assert out[0]["page_type"] == "concept"
-    # 直接命中：_wiki/概念/RAG.md 的文件名就是页面正名
-    assert out[1]["canonical"] == "RAG"
-    assert out[1]["via"] == "直接命中"
+    # 路 A 定义包含：「工具调用」页的定义提到「智能体」，按描述召回
+    assert out[1]["canonical"] == "工具调用"
+    assert out[1]["via"] == "page-name"
+    # 路 C 直接命中：_wiki/概念/RAG.md 的文件名就是页面正名；
     # 知识页分卷剥掉 ·01 后缀回到笔记 rag-a.md -> RAG，已去重不重复出现
-    assert [c["canonical"] for c in out] == ["智能体", "RAG"]
+    assert out[2]["canonical"] == "RAG"
+    # rag-a·01.md 剥后缀反查同样回到 RAG 页：同页第二来路串接（W13 via 记录全部来路）
+    assert out[2]["via"] == "直接命中+笔记反向"
+    assert [c["canonical"] for c in out] == ["智能体", "工具调用", "RAG"]
 
 
 def test_navigate_default_retriever_uses_page_candidates(tmp_path, monkeypatch):

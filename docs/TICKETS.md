@@ -1455,6 +1455,29 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 
 ---
 
+## W13 · 起始页粗筛三路改造：页直搜 + 别名表 + 综述向量（✅ 已完成 2026-11-28，V2 整改第 14 票）
+
+> 票源：用户手书任务书 W13（起始页粗筛三路改造）。现状核实与任务书一致：page_candidates() 内 WikiSearch(search_db) 构造没传 vector，向量路是空的；别名查的是 chunks/links 的双链别名，枢纽页自己的 alias_index 表没被检索用。
+
+**改动**：
+- **路 A（页直搜）**：kb_wiki_search.py 新函数 page_direct_hits(query, *, db_path=None, limit_per_term=3)——extract_query_terms 分词后每词走 kb_ingest.index_table.lookup（归一化精确+前缀包含，命中 via=alias-index；旧库无 alias_index 表时 try/except sqlite3.Error 安静降级）；候选不足再补 substr(definition,1,120) LIKE %词%（via=page-name）。同名取更强来路（alias-index 覆盖 page-name）。
+- **路 B（综述向量）**：kb_retrieval/vectors.py 的 build 编码文本从「页名+定义」扩为「页名+定义+summary 前 200 字」（PRAGMA 探测 summary 列，旧库退化纯页名；增量逻辑不变：页数没变跳过重建）。查询侧新函数 claim_hits(query, *, db_path, vector_path, top_k=3, min_score, ratio=1.15)：_claim_text 剥疑问词后整句编码，与综述向量比余弦；**三重门槛：top1<floor 整段丢 → top1<1.15×top2 整段丢 → 逐条 sims≥floor（低分尾巴不借 top1 的光）**；坏 npz（pickle.UnpicklingError）安静返回空。别名不向量化（短文本歧义，只走路 A）。
+- **路 C（原文兜底）**：现有 WikiSearch 文件级检索（FTS+LIKE+标题+双链别名）完整保留，命中原始笔记时反查引用它的页面（原逻辑不删）。
+- **三路合并**：page_candidates 重写为 A→C→B 顺序（字面最可靠→原文兜底→语义补位），同名去重取先到者、via 用加号串接记录全部来路（如 alias-index+笔记反向+语义）；合计不足 limit 互相补位，超出按优先级截断。**顺手修复**：searcher 构造移入 C 路分支，默认路径 WikiSearch(vector=_LAZY_VECTOR)——_LazyVectorStore 模块级单例，首次 search 才构造 KBVectorStore（此前 fuse 的向量路因没传 vector 一直是死的；自定义 search_db 保持纯文本零 qdrant）。
+- 约束遵守：不 import kb_search/、kb_answer、kb_agent、kb_query；零模型调用（本地 embed 非 LLM）。
+
+**验收**：
+- 「MCP 是什么」经路 A 别名表命中《模型上下文协议》页（test_alias_index_hit_real_tokenization：真 jieba 分词 + alias_index 数据）。
+- 语义换说法问题经路 B 进入候选（test_route_b_fills_when_text_routes_empty：FakeEmbedding 人为造近，字面路全空时语义补位）。
+- 烟测（真 jieba + 真库结构）：三路全链路串接正常（智能体 = alias-index+笔记反向+语义 三来路）；旧库（7 列无 alias_index 无 summary）三路退化不炸。
+- 全仓回归 **439 passed**（含本票新增 19 条），零失败。
+
+**测试**：新增 tests/test_page_direct_hits.py 19 条（别名命中/definition LIKE/别名优先/无词安静/旧库退化/疑问词剥除/ratio 达标/分不清整段丢/绝对 floor/npz 缺失/npz 损坏/三路合并串接/C 路不回退/B 补位/limit 截断/lazy vector 接线/search_db 保持纯文本/旧 7 列库/build 编码含 summary）；tests/test_nav_adapter.py 的 make_wiki_db 补 alias_index 表、起始页候选断言改三路口径。
+
+**已知问题**：jieba 真实分词可能切出「检索」这类词块撞 alias 前缀包含（lookup 正常行为非 bug）；3 维测试向量造 ratio/floor 负例受余弦上界约束，已用聚簇几何解决。unused.db（仓库根，非本票产物）未处理。
+
+---
+
 ## 建议节奏
 
 | 阶段 | Tickets | 产出 |
