@@ -2,6 +2,7 @@
 """多知识库导入、格式识别与独立索引。"""
 import json
 import re
+import shutil
 import threading
 import uuid
 from datetime import datetime
@@ -79,6 +80,78 @@ def _record_index_paths(record, kb_id):
     return db_path, qdrant_path
 
 
+def _corpus_dir_for(qdrant_path):
+    """RAG 专属语料副本目录：向量库目录旁的 corpus/（qdrant 的兄弟目录）。
+
+    无论索引落在受管目录还是项目共享目录，语料副本始终跟着索引走，一个知识库一个 corpus。
+    """
+    if not qdrant_path:
+        return None
+    return Path(qdrant_path).parent / "corpus"
+
+
+def _sync_rag_corpus(source, corpus_dir, excluded_dir_names):
+    """把来源知识库镜像同步到 RAG 专属语料副本（只读来源、只写副本）。
+
+    硬规矩：原始文档一个字节都不改，切块与向量化全部发生在副本上。
+    - 用 copy2 保留原文件修改时间：索引按 mtime/size/内容哈希做增量跳过，
+      副本与原库时间一致，换到副本不会触发无谓的重新切块/向量化；
+    - 来源里删除的文件会从副本同步删除（镜像语义，只删副本）；
+    - excluded_dir_names（.obsidian/.git/.trash 等）不复制。
+    """
+    source = Path(source).resolve()
+    corpus_dir = Path(corpus_dir).resolve()
+    if source == corpus_dir or source in corpus_dir.parents or corpus_dir in source.parents:
+        raise ValueError("语料副本目录不能与来源目录互相嵌套")
+
+    source_files = {}
+    for current_root, dirnames, filenames in os.walk(source):
+        dirnames[:] = [d for d in dirnames if d not in excluded_dir_names]
+        for name in filenames:
+            path = Path(current_root) / name
+            source_files[path.relative_to(source)] = path
+
+    copied = removed = unchanged = 0
+    corpus_dir.mkdir(parents=True, exist_ok=True)
+    for rel, src in sorted(source_files.items()):
+        dst = corpus_dir / rel
+        try:
+            src_stat, dst_stat = src.stat(), dst.stat()
+            same = (src_stat.st_size == dst_stat.st_size
+                    and src_stat.st_mtime_ns == dst_stat.st_mtime_ns)
+        except OSError:
+            same = False
+        if same:
+            unchanged += 1
+            continue
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.copy2(src, dst)
+            copied += 1
+        except FileNotFoundError:
+            continue  # 同步期间来源文件被移走：跳过，下次同步再清理残留副本
+
+    existing_files = {}
+    for current_root, dirnames, filenames in os.walk(corpus_dir):
+        dirnames[:] = [d for d in dirnames if d not in excluded_dir_names]
+        for name in filenames:
+            path = Path(current_root) / name
+            existing_files[path.relative_to(corpus_dir)] = path
+    for rel, path in existing_files.items():
+        if rel not in source_files:
+            path.unlink()
+            removed += 1
+    for current_root, dirnames, _filenames in os.walk(corpus_dir, topdown=False):
+        dirnames[:] = [d for d in dirnames if d not in excluded_dir_names]
+        if current_root != str(corpus_dir):
+            try:
+                Path(current_root).rmdir()
+            except OSError:
+                pass
+    return {"copied": copied, "unchanged": unchanged, "removed": removed,
+            "total_files": len(source_files)}
+
+
 def get_searchable_bases():
     """列出检索页可选的知识库，并说明索引是否可用。"""
     primary_ready = DB_PATH.is_file()
@@ -93,9 +166,10 @@ def get_searchable_bases():
         kb_id = str(record.get("id") or "")
         source_raw = (record.get("source_path") or "").strip()
         source = Path(source_raw).expanduser() if source_raw else None
-        index_path, _qdrant_path = _record_index_paths(record, kb_id)
+        index_path, qdrant_path = _record_index_paths(record, kb_id)
         status = record.get("status") or "unknown"
-        source_ok = bool(source and source.is_dir())
+        corpus_dir = _corpus_dir_for(qdrant_path)
+        source_ok = bool((source and source.is_dir()) or (corpus_dir and corpus_dir.is_dir()))
         index_ok = bool(index_path and index_path.is_file())
         queryable = status in ("ready", "partial") and source_ok and index_ok
         if not source_ok:
@@ -127,8 +201,6 @@ def resolve_search_base(kb_id="primary"):
     if record.get("status") not in ("ready", "partial"):
         raise ValueError(record.get("progress") or "所选知识库的索引尚未就绪。")
     source = Path(record.get("source_path") or "").expanduser()
-    if not source.is_dir():
-        raise ValueError("原知识库文件夹目前无法访问，请检查磁盘或文件夹位置。")
 
     # 索引路径默认由知识库 ID 决定；只有登记在本项目数据目录下的共享索引才复用注册表路径，
     # 以免信任任意可被改写的路径字段。
@@ -137,8 +209,14 @@ def resolve_search_base(kb_id="primary"):
     db_path, qdrant_path = _record_index_paths(record, kb_id)
     if not db_path.is_file():
         raise ValueError("所选知识库的文本索引文件缺失，请重新建立索引。")
+    # RAG 在自己的语料副本上处理，原始文件夹只是登记的来源。原文件夹拿不走时，
+    # 只要副本还在，检索照常可用。
+    corpus_dir = _corpus_dir_for(qdrant_path)
+    base_dir = source if source.is_dir() else corpus_dir
+    if not (base_dir and base_dir.is_dir()):
+        raise ValueError("原知识库文件夹目前无法访问，且还没有可用的语料副本。")
     return {"id": kb_id, "db_path": db_path, "qdrant_path": qdrant_path,
-            "source_path": source.resolve()}
+            "source_path": base_dir.resolve()}
 
 
 def _save_record(record):
@@ -154,7 +232,7 @@ def _save_record(record):
 
 
 def create_local_vault(source_path, chunking_config=None):
-    """登记一个本机原始目录，只读扫描，不复制或写回原文件。"""
+    """登记一个本机原始目录：原文件只读不改；建索引时复制出 RAG 专属副本再处理。"""
     root = Path(source_path).expanduser().resolve(strict=True)
     if not root.is_dir():
         raise ValueError("所选位置不是文件夹")
@@ -213,6 +291,7 @@ def create_local_vault(source_path, chunking_config=None):
         "storage_path": canonical,
         "index_path": str((base_dir / "index" / "kb_index.db").resolve()),
         "qdrant_path": str((base_dir / "qdrant").resolve()),
+        "rag_corpus_path": str((base_dir / "corpus").resolve()),
         "status": "queued",
         "created_at": now,
         "stats": {"markdown_files": 0},
@@ -270,16 +349,28 @@ def run_index_job(kb_id):
     if db_path is not None:
         record["index_path"] = str(db_path)
         record["qdrant_path"] = str(qdrant_path)
+    corpus_dir = _corpus_dir_for(Path(record["qdrant_path"]))
+    record["rag_corpus_path"] = str(corpus_dir)
     record["status"] = "indexing"
-    record["progress"] = "正在读取 Markdown 并解析笔记链接"
+    record["progress"] = "正在同步 RAG 语料副本（原文件只读）"
     record["error"] = None
     _save_record(record)
     indexer = None
     vector = None
     try:
+        # 硬规矩：原始文档只读不改。先把来源镜像同步到 RAG 专属语料副本，
+        # 切块与向量化都发生在副本上；来源拿不走时，只要副本还在就继续用副本。
+        source_raw = str(record.get("source_path") or "").strip()
+        source = Path(source_raw).expanduser() if source_raw else None
+        if source is not None and source.is_dir():
+            _sync_rag_corpus(source, corpus_dir, CUSTOM_VAULT_EXCLUDED_DIR_NAMES)
+        elif not corpus_dir.is_dir():
+            raise FileNotFoundError("来源知识库文件夹无法访问，且还没有可用的语料副本。")
+        record["progress"] = "正在读取 Markdown 并解析笔记链接"
+        _save_record(record)
         indexer = KBIndexer(
             db_path=Path(record["index_path"]),
-            vault_root=Path(record["source_path"]),
+            vault_root=corpus_dir,
             excluded_dir_paths=set(),
             excluded_dir_names=CUSTOM_VAULT_EXCLUDED_DIR_NAMES,
             chunking_config=record.get("chunking_config"),

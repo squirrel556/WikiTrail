@@ -60,8 +60,19 @@ def select_evidence(fused, limit: int = EVIDENCE_TOP_N) -> list:
             break
     return picked
 
+# BOILERPLATE_MARKERS：文档模板行标记。这类行几乎不含答案内容，却因为列名齐全、格式规整
+# 很容易被抽句挑中（回补成整节后表格更多，风险更大），进引用后答案就变成一串对问题无用的清单。
+BOILERPLATE_MARKERS = ("文档元信息", "文档修订记录", "文档审批栏", "文档版本记录", "修订记录", "审批栏")
+
 # CONTRAST_MARKERS：转折/限定标记词。证据句子含这些词说明原文带条件，需提示读者核对原文。
 CONTRAST_MARKERS = ("并非", "不是", "而不是", "注意", "误区", "误解", "慎用", "避免", "但是", "然而", "除非")
+
+# EVIDENCE_SENTENCES：每条证据默认抽几句（片段小，两句足够说清一个点）。
+EVIDENCE_SENTENCES = 2
+
+# EVIDENCE_SENTENCES_SECTION：证据被回补成整节时可抽的句数上限。
+# 章节比片段大得多（中位 393 字），只给两句容易漏掉定义的后半句或表格结论。
+EVIDENCE_SENTENCES_SECTION = 3
 
 # SENTENCE_SPLIT_RE：句子切分正则（正向后行断言，标点保留在前一句句尾）。
 SENTENCE_SPLIT_RE = re.compile(r"(?<=[。！？；])")
@@ -99,16 +110,25 @@ def extract_sentences(text: str, terms, max_sentences: int = 2) -> list:
     规则：按句末标点切句；行首的 Markdown 标题标记与引用标记去掉后正文照常参与抽取；
     列表符号与表格竖线等行首标记去掉；优先取包含问题词的句子，不足时取片段开头句；
     输出保持原文语序，每片段最多 max_sentences 句。
+
+    表格与模板行的处理（回补成整节后才真正重要）：
+      - 表格行排在正文句之后：同样命中时优先用正文，表格行只在正文不足或自己命中问题词时补位；
+      - 「文档元信息 / 修订记录 / 审批栏」这类模板行默认不参与抽句（除非问题词正好在里面），
+        否则答案会变成「项目名称：…；内容详情：…」这种对问题无用的清单。
     """
     lowered = [t.lower() for t in terms if t and len(t) >= 2]
+
+    def is_noise(sent: str) -> bool:
+        if not any(m in sent for m in BOILERPLATE_MARKERS):
+            return False
+        low = sent.lower()
+        return not any(t in low for t in lowered)
+
     sentences = []
     seen = set()
-    # 表格先按行还原成句子，再从正文里摘掉表格，免得表格行被「。」切成一句乱码
+    table_sents = []
     if kb_tables.has_table(text):
-        for sent in _table_sentences(text):
-            if sent and sent not in seen:
-                seen.add(sent)
-                sentences.append(sent)
+        table_sents = [s for s in _table_sentences(text) if s and not is_noise(s)]
         text = kb_tables.HTML_TABLE_RE.sub("\n", text)
     for line in text.splitlines():
         s = line.strip()
@@ -117,9 +137,14 @@ def extract_sentences(text: str, terms, max_sentences: int = 2) -> list:
         s = s.lstrip("#> ").strip()
         for sent in SENTENCE_SPLIT_RE.split(s):
             sent = re.sub(r"<[^>]+>", " ", sent.strip().lstrip("-*• |")).strip()
-            if len(sent) >= 8 and sent not in seen:
+            if len(sent) >= 8 and sent not in seen and not is_noise(sent):
                 seen.add(sent)
                 sentences.append(sent)
+    # 表格行放最后：正文句先占位，表格行只补位（同分时按出现顺序取，正文自然在前）
+    for sent in table_sents:
+        if sent not in seen:
+            seen.add(sent)
+            sentences.append(sent)
     if not sentences:
         return []
 
@@ -156,12 +181,16 @@ def compose_answer(parsed, evidence: list) -> dict:
     pages = set()
     has_contrast = False
     for ev in evidence:
-        sents = extract_sentences(ev["text"], terms)
+        # 回补成整节的证据多给一句额度；片段证据保持两句（避免答案被一段话占满）
+        max_sents = (EVIDENCE_SENTENCES_SECTION if ev.get("expand_mode") == "section"
+                     else EVIDENCE_SENTENCES)
+        sents = extract_sentences(ev["text"], terms, max_sentences=max_sents)
         if not sents:
             continue
         citations.append({
             "n": len(citations) + 1,
             "evidence_type": ev["source"],
+            "expand_mode": ev.get("expand_mode"),
             "expand_via": ev.get("expand_via"),
             "expand_from": ev.get("expand_from"),
             "title": ev["title"],

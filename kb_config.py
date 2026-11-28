@@ -190,4 +190,19 @@ MODEL_CACHE_DIR: Path = Path(os.environ.get("KB_MODEL_CACHE") or PROJECT_ROOT / 
 EMBED_QUERY_PREFIX = ""
 
 
+# ============== 重排模型配置（证据挑选阶段）==============
+
+# RERANK_MODEL_DIR：本地交叉编码器（重排模型）目录——bge-reranker-v2-m3 的 int8 量化 ONNX 版
+# （onnx-community 仓库，570MB，CPU 可跑）。用途（用户拍板 2026-11-26）：融合候选里先挑
+# RERANK_POOL 个片段，重排模型逐对（问题, 片段）打分，分数前 EVIDENCE_TOP_N 条进证据池。
+# fp32/fp16/int8 的选型对比见 docs/notes/rag-wiki-decoupling.md §6.2。
+# 模型文件不入版本库（models/ 在 .gitignore）；两个文件缺任一时重排自动关闭，
+# 证据挑选回退规则选择（kb_search.compose.select_evidence）。
+RERANK_MODEL_DIR: Path = PROJECT_ROOT / "models" / "rerank" / "bge-reranker-v2-m3-int8"
+
+# RERANK_POOL：进重排的候选片段数（融合顺序取前 N 条）。20 是用户拍板的值；
+# 重排耗时与候选数线性相关（int8 约 0.3~0.5 秒/8 条）。
+RERANK_POOL = 20
+
+
 

@@ -5,7 +5,9 @@
 #   2. 直接命中召回    -> kb_search.direct_hits（全文分词/原文精确/标题/文件名/别名四路，无图扩展）
 #   3. 向量语义召回    -> kb_vector.KBVectorStore
 #   4. 融合排序        -> kb_search.fuse（通道由这里声明）
-#   5. 抽取式作答      -> kb_search.compose.compose_answer
+#   5. 挑选证据        -> kb_search.rerank（重排模型从候选里挑 5 条；缺模型回退规则选择）
+#   6. 证据回补        -> kb_search.expand（small-to-big：命中片段补成整节/前后段）
+#   7. 抽取式作答      -> kb_search.compose.compose_answer
 #
 # 边界（与 LLM Wiki 线互不 import）：
 #   - RAG 只做直接检索，**恒 hops=0、不做双链扩展**：「沿双链跳」「空节点枢纽」「目录页选页」
@@ -21,6 +23,8 @@ from kb_vector import KBVectorStore
 from kb_search import Channel, compose_answer, direct_hits, fuse, parse, resolve_tuning
 from kb_search.retrieve import core_terms
 from kb_search.compose import EVIDENCE_TOP_N, select_evidence
+from kb_search.expand import expand_evidence
+from kb_search.rerank import Reranker, select_by_rerank
 from kb_search.fuse import (  # noqa: F401  （原样转出，供既有调用方/测试继续 import）
     MATCH_TYPE_SCORE,
     MATCH_TYPE_SHOW_PRIORITY,
@@ -51,6 +55,8 @@ class KBAnswer:
         self.vault_root = Path(vault_root)
         # vector：向量检索器（embedding 与 Qdrant 语义检索）
         self.vector = KBVectorStore(self.db_path, self.qdrant_path)
+        # rerank：重排模型（交叉编码器，懒加载——构造不碰模型，第一次打分才建推理会话）
+        self.rerank = Reranker()
 
     def close(self):
         """关闭底层检索器（Qdrant 本地模式持有目录锁，必须显式关闭）。"""
@@ -117,8 +123,30 @@ class KBAnswer:
                 break
         fused = [h for h in fused if h["rel_path"] in selected_paths]
 
-        # 第 6 步：证据（空概念页/空实体页与目录页不作证据）取前 EVIDENCE_TOP_N 条
-        evidence = select_evidence(fused, EVIDENCE_TOP_N)
+        # 第 6 步：挑证据。默认走重排模型（用户拍板 2026-11-26：融合候选前 RERANK_POOL 条
+        # 逐对打分，取分数前 EVIDENCE_TOP_N 条）；模型缺席、tuning 显式关闭（rerank=False）
+        # 或打分失败时，回退规则选择（kb_search.compose.select_evidence：类别词最多占 1 个证据位）。
+        rerank_used = False
+        evidence = None
+        reranker = getattr(self, "rerank", None)
+        if reranker is not None and getattr(reranker, "available", False) \
+                and (tuning or {}).get("rerank") is not False:
+            try:
+                evidence = select_by_rerank(query, fused, reranker)
+                rerank_used = True
+            except Exception:
+                evidence = None  # 模型炸了不连累请求：走规则选择
+        if evidence is None:
+            evidence = select_evidence(fused, EVIDENCE_TOP_N)
+
+        # 第 6.5 步：证据回补（small-to-big）——命中是片段，作答要整节：
+        # 把每条证据补成「所属章节」，超长退回「前后各一段」，表格整节不截断。
+        # 只回补证据池这 5 条，其余候选保持原片段，上下文只在这一层变大。
+        conn = self._connect()
+        try:
+            evidence = expand_evidence(conn, evidence)
+        finally:
+            conn.close()
 
         # 第 7 步：抽取式证据型回答（句子取自原文，带 [n] 引用编号）
         answer = compose_answer(parsed, evidence)
@@ -141,6 +169,10 @@ class KBAnswer:
             "fused": len(fused),
             "article_count": len(selected_paths),
             "evidence_used": len(evidence),
+            "evidence_chars": sum(len(str(e.get("text") or "")) for e in evidence),
+            "evidence_expanded": sum(1 for e in evidence
+                                     if e.get("expand_mode") in ("section", "neighbors")),
+            "rerank_used": rerank_used,
         }
 
         return {
