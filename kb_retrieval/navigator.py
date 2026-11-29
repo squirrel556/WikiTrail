@@ -376,7 +376,8 @@ def _load_page(conn, canonical: str) -> dict:
         (canonical,),
     ).fetchone()
     if row is None:
-        return {}
+        # W18：知识页不在 pages 表里，去 blocks 表按块标题找
+        return _load_knowledge_page(conn, canonical)
 
     aliases_raw = row["aliases"]
     aliases = _decode_json(aliases_raw, None)
@@ -405,6 +406,52 @@ def _load_page(conn, canonical: str) -> dict:
         # W5：页面综述（正文首段）。缺列/空值时为空串，_read_pages 自动退回
         # definition-only 摘要。
         "body": (row["summary"] or "") if has_summary else "",
+        "links": links,
+        "sources": sources,
+    }
+
+
+def _load_knowledge_page(conn, title: str) -> dict:
+    """W18：把知识页的块（blocks 表里的片段）当成可读页面返回。
+
+    为什么需要：W18 把知识页登记进了枢纽页的 links（谁在讲我 → 从我这里能跳到
+    讲我的原文片段），候选池因此会出现形如「微调·03」的块标题。这些页不在 pages
+    表里，_load_page 原样返回 {} 就会让候选被当成死链丢掉，孤儿页照旧孤儿。
+    这里按块标题回读 blocks 记录的来源位置：读的是源笔记行号，证据仍然回原文块
+    （证据红线不动）；definition 用块摘要顶上，决策模型才看得懂这段讲什么。
+    旧库没有 blocks 表时安静返回 {}。
+    """
+    if not title:
+        return {}
+    try:
+        row = conn.execute(
+            "SELECT page_path, source_file, start_line, end_line, heading_path, "
+            "links, digest FROM blocks "
+            "WHERE page_path = ? OR page_path LIKE ? ORDER BY page_path LIMIT 1",
+            (title, f"%/{title}.md"),
+        ).fetchone()
+    except Exception:
+        return {}
+    if row is None:
+        return {}
+    links = _decode_json(row["links"], [])
+    if not isinstance(links, list):
+        links = [links] if links else []
+    source = (row["source_file"] or "").strip()
+    sources = [
+        {
+            "rel_path": source,
+            "start_line": int(row["start_line"] or 1),
+            "end_line": int(row["end_line"] or 0),
+        }
+    ] if source else []
+    return {
+        "canonical": title,
+        "page_path": row["page_path"],
+        "page_type": "knowledge",
+        "aliases": [],
+        "definition": (row["digest"] or row["heading_path"] or "知识页片段"),
+        "body": "",
         "links": links,
         "sources": sources,
     }

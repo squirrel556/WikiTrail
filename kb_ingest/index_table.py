@@ -125,7 +125,8 @@ def build_index(
                 summary   TEXT NOT NULL DEFAULT '',
                 aliases   TEXT NOT NULL,
                 links     TEXT NOT NULL,
-                sources   TEXT NOT NULL
+                sources   TEXT NOT NULL,
+                backlinks TEXT NOT NULL DEFAULT '[]'
             );
             CREATE TABLE alias_index (
                 norm      TEXT NOT NULL,
@@ -147,7 +148,9 @@ def build_index(
                 seq          INTEGER NOT NULL,
                 heading_path TEXT NOT NULL,
                 prev_page    TEXT NOT NULL,
-                next_page    TEXT NOT NULL
+                next_page    TEXT NOT NULL,
+                links        TEXT NOT NULL DEFAULT '[]',
+                digest       TEXT NOT NULL DEFAULT ''
             );
             CREATE INDEX idx_blocks_source ON blocks(source_file, seq);
         """)
@@ -158,13 +161,14 @@ def build_index(
                 stats["missing_pages"] += 1
 
             conn.execute(
-                "INSERT INTO pages (canonical, page_path, page_type, degree, definition, summary, aliases, links, sources) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO pages (canonical, page_path, page_type, degree, definition, summary, "
+                "aliases, links, sources, backlinks) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (canonical, rel, g.type, len(g.links), g.definition,
                  ((bodies or {}).get(canonical) or "").strip(),
                  json.dumps(g.aliases, ensure_ascii=False),
                  json.dumps(g.links, ensure_ascii=False),
-                 json.dumps(g.sources, ensure_ascii=False)),
+                 json.dumps(g.sources, ensure_ascii=False),
+                 "[]"),
             )
             # 正名和每个别名都进别名表：查「LLM」和查「大语言模型」都能找到同一页
             for word in [canonical, *g.aliases]:
@@ -194,7 +198,13 @@ def build_index(
             1 for canonical in groups
             if ((bodies or {}).get(canonical) or "").strip()
         )
-        out_links_total = sum(len(g.links) for g in groups.values())
+        # 知识页的块索引（T16 的产物）。数据在磁盘页面的 frontmatter 里，直接扫盘回填。
+        # W18：回填时顺带把知识页的「## 关联」双链登记到 pages 两侧（links / backlinks），
+        # 所以拓扑的出链总数必须放在它之后按库里实数统计，否则统计不到知识页那一半。
+        stats["blocks"] = _fill_blocks(conn, wiki_root)
+        out_links_total = int(conn.execute(
+            "SELECT COALESCE(SUM(json_array_length(links)), 0) FROM pages"
+        ).fetchone()[0] or 0)
         conn.executemany(
             "INSERT OR REPLACE INTO topology (key, value) VALUES (?, ?)",
             [
@@ -205,9 +215,6 @@ def build_index(
             ],
         )
         stats["out_links_total"] = out_links_total
-
-        # 知识页的块索引（T16 的产物）。数据在磁盘页面的 frontmatter 里，直接扫盘回填。
-        stats["blocks"] = _fill_blocks(conn, wiki_root)
 
     conn.close()
     return stats
@@ -257,16 +264,56 @@ def _to_int(value: str, default: int = 0) -> int:
         return default
 
 
+# 知识页里的双链写法：[[目标]] 或 [[目标|原词]]（W18「## 关联」段 + 上下段导航都用这个）
+_WIKI_LINK_RE = re.compile(r"\[\[([^\]\|#]+)(?:\|[^\]]*)?\]\]")
+
+
+def _body_after_frontmatter(text: str) -> str:
+    """取 frontmatter 之后的正文（frontmatter 里也有 [[..]]，扫链时必须排除）。"""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return text
+    for i, line in enumerate(lines[1:], start=1):
+        if line.strip() == "---":
+            return "\n".join(lines[i + 1:])
+    return text
+
+
+def _block_links(body: str) -> list[str]:
+    """正文里 [[目标]] 的目标清单（去重保序）。导航/关联段都算，后续只保留真页名。"""
+    out: list[str] = []
+    for name in _WIKI_LINK_RE.findall(body):
+        name = name.strip()
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
+def _block_digest(body: str, limit: int = 120) -> str:
+    """块摘要：正文首段压成一行（markdown 标记去掉），给候选卡片显示用。
+
+    为什么存摘要：知识页一旦能进候选池，决策模型只看到「知识页片段」五个字是没法判断
+    要不要读的；给它开头 120 字，等于给它「这段讲什么」的唯一线索，零模型成本。
+    """
+    flat = " ".join(body.split())
+    for mark in ("#", ">", "*", "`"):
+        flat = flat.replace(mark, "")
+    flat = flat.strip()
+    return flat if len(flat) <= limit else flat[:limit] + "…"
+
+
 def _collect_blocks(wiki_root: Path) -> list[tuple]:
-    """扫描 <wiki_root>/知识页/ 的知识页，返回 blocks 表待写入的行。"""
+    """扫描 <wiki_root>/知识页/ 的知识页，返回 blocks 表待写入的行（W18 起带 links/digest）。"""
     folder = Path(wiki_root) / "知识页"
     if not folder.is_dir():
         return []
     rows: list[tuple] = []
     for path in sorted(folder.glob("*.md")):
-        meta = _split_frontmatter(path.read_text(encoding="utf-8", errors="replace"))
+        text = path.read_text(encoding="utf-8", errors="replace")
+        meta = _split_frontmatter(text)
         if meta.get("类型") != "知识页":
             continue
+        body = _body_after_frontmatter(text)
         start_s, _sep, end_s = meta.get("起止行", "").partition("-")
         start_line = _to_int(start_s)
         rows.append((
@@ -278,22 +325,72 @@ def _collect_blocks(wiki_root: Path) -> list[tuple]:
             meta.get("标题路径", ""),
             meta.get("上一段", "").strip("[]"),
             meta.get("下一段", "").strip("[]"),
+            json.dumps(_block_links(body), ensure_ascii=False),
+            _block_digest(body),
         ))
     return rows
 
 
+def _register_knowledge_links(conn: sqlite3.Connection, rows: list[tuple]) -> dict:
+    """W18：把知识页正文里的双链双向登记到 pages 表，返回统计。
+
+    知识页 K 提到枢纽页 E，两边都要记：
+      - E.backlinks += K —— 谁在讲我（原来的孤立判断就看这个）；
+      - E.links += K —— 从我这里能跳到讲我的原文片段（孤儿页根治：微调/多智能体
+        自身没有任何互链，但语料里到处在讲它们，这条边让导航从枢纽页直接走到片段）；
+      - degree 重算为 links + backlinks：出链翻倍以后旧的定义（只算出链）就不对了。
+    只登记 pages 表里真实存在的目标：知识页末尾的「上一段/下一段」是兄弟知识页，
+    不在 pages 里，直接丢掉（它们的连通由 blocks 表的 prev/next 负责）。
+    """
+    stats = {"knowledge_links": 0, "linked_pages": 0}
+    known = {row["canonical"] for row in conn.execute("SELECT canonical FROM pages")}
+    mentions: dict[str, list[str]] = {}
+    for row in rows:
+        page_path, links_json = row[0], row[8]
+        title = Path(page_path).stem
+        for target in json.loads(links_json or "[]"):
+            if not target or target == title or target not in known:
+                continue
+            names = mentions.setdefault(target, [])
+            if title not in names:
+                names.append(title)
+                stats["knowledge_links"] += 1
+    for target in sorted(mentions):
+        titles = mentions[target]
+        cur = conn.execute(
+            "SELECT links, backlinks FROM pages WHERE canonical = ?", (target,)
+        ).fetchone()
+        if cur is None:
+            continue
+        links = json.loads(cur["links"] or "[]")
+        backs = json.loads(cur["backlinks"] or "[]")
+        for title in titles:
+            if title not in links:
+                links.append(title)
+            if title not in backs:
+                backs.append(title)
+        conn.execute(
+            "UPDATE pages SET links = ?, backlinks = ?, degree = ? WHERE canonical = ?",
+            (json.dumps(links, ensure_ascii=False), json.dumps(backs, ensure_ascii=False),
+             len(links) + len(backs), target),
+        )
+        stats["linked_pages"] += 1
+    return stats
+
+
 def _fill_blocks(conn: sqlite3.Connection, wiki_root: Path | None) -> int:
-    """把知识页的块索引写进 blocks 表，返回行数。没有 wiki_root 就跳过。"""
+    """把知识页的块索引写进 blocks 表并登记知识页↔枢纽页双链，返回块行数。"""
     if wiki_root is None:
         return 0
     rows = _collect_blocks(Path(wiki_root))
     if rows:
         conn.executemany(
             "INSERT OR REPLACE INTO blocks "
-            "(page_path, source_file, start_line, end_line, seq, heading_path, prev_page, next_page) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "(page_path, source_file, start_line, end_line, seq, heading_path, prev_page, next_page, "
+            " links, digest) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             rows,
         )
+    _register_knowledge_links(conn, rows)  # 双向登记，统计明细只用于日志
     return len(rows)
 
 

@@ -259,6 +259,17 @@ def _linkify(text: str, candidates: dict[str, str], exclude: str = "",
     return text, len(slots)
 
 
+def linkify_text(text: str, candidates: dict[str, str], exclude: str = "",
+                 picked: list[str] | None = None) -> tuple[str, int]:
+    """公开入口（W18）：知识页也要用同一套「英文卡边界 / 中文子串 / 占位符防嵌套」规则。
+
+    为什么开这个口子而不是让 blocks.py 自己写一遍：边界规则只要出现第二份实现，
+    迟早会出现「枢纽页链得住、知识页链不住」这种两套口径（W13 的别名/双链分叉就是这么来的）。
+    调用方传 picked 时也可以只取命中清单、丢掉改写后的文本（W18 的关联段就是这么用的）。
+    """
+    return _linkify(text, candidates, exclude=exclude, picked=picked)
+
+
 def _yaml_list(name: str, values: list[str]) -> list[str]:
     """输出 YAML 分片列表。
 

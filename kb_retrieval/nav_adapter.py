@@ -197,6 +197,16 @@ def materialize_evidence(state: NavState, *, db_path, vault_root=None) -> list:
             s for s in (_decode(row["sources"], []) if row is not None else [])
             if _norm_rel(s)
         ]
+        if row is None:
+            # W18：知识页不在 pages 表里（它由 blocks 表描述），位置本来就被
+            # _read_pages 写在占位上了 —— 直接用它，否则知识页读进来又被整条丢掉。
+            rel = _norm_rel(ph.get("rel_path") or "")
+            if rel:
+                sources = [{
+                    "rel_path": rel,
+                    "start_line": ph.get("start_line") or 1,
+                    "end_line": ph.get("end_line") or 0,
+                }]
         if sources:
             item = _materialize_from_sources(canonical, sources, state.query, vault)
         else:

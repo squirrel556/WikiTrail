@@ -387,7 +387,16 @@ def build(
     # 放在渲染之后：枢纽页的双链依赖 entities 列表，而知识页只是原文副本，
     # 两者互不依赖，谁先谁后都不影响正确性；放这里是为了日志顺序与文档一致。
     t = time.time()
-    kp = write_knowledge_pages(_parse_notes(source, notes), wiki_out)
+    # W18：知识页正文提到哪些枢纽页，就在页末补「## 关联」双链（正文不动，逐字副本红线）。
+    # 候选表口径与 render.py 的正文 linkify 完全一致：正名 + 别名，长词优先。
+    link_candidates: dict[str, str] = {}
+    for canonical, g in groups.items():
+        for word in [canonical, *g.aliases]:
+            if word and word not in link_candidates:
+                link_candidates[word] = canonical
+    link_candidates = dict(sorted(link_candidates.items(), key=lambda kv: -len(kv[0])))
+    kp = write_knowledge_pages(_parse_notes(source, notes), wiki_out,
+                               link_candidates=link_candidates)
     stats.knowledge_pages = kp["pages"]
     stats.knowledge_blocks = kp["blocks"]
     progress(f"      知识页：{kp['docs']} 篇笔记 → {kp['pages']} 页"

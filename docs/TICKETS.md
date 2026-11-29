@@ -1609,6 +1609,60 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 
 **已知边界**：① 第 4 步的「判据语义修正」未启用——它会把 D02/D03/D06/D08 四道库外题从拒答变作答，护栏当场破，而单靠阈值下延已达标；② 未收敛四题 A06 / B05 / B06 / C01 全停「无值得跳转页」，是证据/候选问题（孤儿页 微调 / 多智能体 / 序列 不在候选池），不是阈值问题，另开票；③ 网格表是离线重放近似，最终数字以 v6 实测为准。
 
+## W18 · 知识页↔枢纽页强制互链（孤儿页根治）（✅ 已完成 2026-11-29，V2 整改第 19 票）
+
+**票源**：W15 重建后 微调 / 多智能体 两页 `links=[]`、零 backlinks——语料里明明到处在讲它们，页面却孤立在图谱外，B05 / B06 两题因此在候选池里找不到金标准页。用户判据：既然实体页存在，语料里一定有知识页讲到它，讲到就必有双向链；这是结构性不变量，由程序保证，不依赖模型自觉。
+
+**关键决策（偏离票面字面，先记清楚）**：票面写「知识页每块正文渲染时命中即插 `[[目标|原名]]` 双链」。真按这个做会破两条红线：① 知识页正文必须是**逐字副本**（`ENTERPRISE-SCALE-PLAN.md:9`、`docs/SPEC.md:222`、`docs/BASELINE.md:8`）；② `nav_adapter._materialize_wiki_page` 无 sources 时会直接把知识页文件正文当证据读，正文里插 `[[ ]]` 等于污染证据文本。
+
+于是改成：**正文一个字都不动**，命中的枢纽页列在页末新增的 `## 关联` 段（`[[目标]]` 空格分隔），索引去扫这段。用户判据（讲到就必有链 + 双向登记）完全保留，证据核对也不受影响。
+
+**改动**：
+
+1. `kb_ingest/render.py`：新增公开包装 `linkify_text(text, candidates, exclude, picked)`，直接转发给 `_linkify`——边界规则（英文卡词边界 / 中文子串 / 长词优先 / `\x00` 占位符防嵌套 / 每页只链一次）只留一份实现，不让 blocks.py 另写一套。
+2. `kb_ingest/blocks.py`：`render_page()` 新增 `link_candidates` / `related_out` 参数，在正文之后、上下段导航之前插 `## 关联` 段；`write_knowledge_pages()` 新增 `link_candidates` 参数，统计里多一个 `links`（本轮 1127 条）。`_related_targets()` 借 `render.linkify_text` 跑一遍只取 `picked`，正文原样保留。
+3. `kb_ingest/build.py`：从 groups 构造 `{写法: 正名}`（正名 + 全部别名，按长度降序）传给 `write_knowledge_pages`。
+4. `kb_ingest/index_table.py`：`pages` 加 `backlinks` 列，`blocks` 加 `links` / `digest` 列；`_collect_blocks` 解析正文双链与块摘要；新增 `_register_knowledge_links()` 做双向登记（`E.links += K` 与 `E.backlinks += K`，`degree` 重算为两者之和，只登记 `pages` 里真实存在的目标，兄弟知识页丢弃）；`topology.out_links_total` 改成在 `_fill_blocks` 之后按库里实数统计（原口径只数枢纽页出链，会漏掉知识页那一半）。
+5. `kb_retrieval/navigator.py`：新增 `_load_knowledge_page()`，`_load_page()` 查不到 canonical 时按块标题回 `blocks` 表——返回 `page_type="knowledge"`、`definition=块摘要`、`sources=[{rel_path: source_file, start_line, end_line}]`。没有这一步，候选池里的知识页会被当死链丢掉。
+6. `kb_retrieval/nav_adapter.py`：`materialize_evidence()` 在页面不在 `pages` 表时改用证据占位自带的位置（`rel_path` / `start_line` / `end_line`），否则知识页读进来又被整条丢弃。证据仍然回原始笔记块（证据红线不动）。
+
+**孤儿页验证（现库就地重建索引，零模型 token）**：
+
+| 检查项 | 前 | 后 |
+|---|---|---|
+| 微调 links / backlinks / degree | 0 / 0 / 0 | 8 / 8 / 16 |
+| 多智能体 links / backlinks / degree | 0 / 0 / 0 | 7 / 7 / 14 |
+| 全库孤立页（links 与 backlinks 皆空） | 2 | **0** |
+| topology.out_links_total | 307 | 1434 |
+| pages / summary 非空 / blocks | 287 / 124 / 84 | 287 / 124 / 84 |
+
+原始笔记 SHA-256 21/21 未变；`entity_vectors.npz` digest 未变（编码文本是正名+别名+定义+综述，本轮没动），`ensure_fresh` 返回 False。
+
+**验收（36 题真模型，`data/eval_report_v7_w18.json`）**：
+
+| 指标 | v6 | v7 | 结论 |
+|---|---|---|---|
+| citation_accuracy | 0.6806 | **0.7083** | +2.8pp ✓ |
+| citation_self_consistent | 0.7500 | 0.7500 | 不变 |
+| decision_hit | 0.7222 | 0.7222 | 不变 |
+| recall@24 | 0.8929 | 0.8929 | 不变 |
+| start_page_hit_rate | 0.8571 | 0.8571 | 不变 |
+| convergence_rate | 0.6667 | 0.6667 | 不变（阈值已标定） |
+| invalid_citation_rate | 0.0 | 0.0 | 不变 |
+| pages_read_total | 23 | 32 | +9（知识页进候选池后被读） |
+| detour_rate | 0.9565 | 0.9688 | +0.012 |
+| 决策 token / 调用 | 28730 / 68 | 28730 / 68 | 零增加 ✓ |
+| 作答 token | 50308 | 53819 | +7%（多读的页带出更多原文块） |
+| elapsed_ms_mean | 4113 | 3531 | −14% |
+
+逐题翻转只有两处，都是变好：A09（深度求索）0.5 → 1.0、B08（上下文窗口）0.5 → 1.0——原先各引 2 条有 1 条落在 gold 页外，现在读到的知识页块把引用带回正轨。A06 / C01 的读页从枢纽页换成知识页块（`自己整理的Agent_RAG学习笔记分享7·06` / `·07`），证据形状不变（仍回原文笔记）。
+
+**B05 / B06 仍未翻转，原因已定位（不是链接问题）**：静态可达性探针（按 links / blocks.links 做 BFS）显示 `训练 → 微调` 深度 **2**、`CrewAI → 多智能体` 深度 **2**，链路已经通了。两题实测都停在第 1 跳「无值得跳转页」（q2 < expand_threshold 0.3），第 2 跳的三问根本没发出去——所以 微调 / 多智能体 从未进过候选池。这属于 T19 的停步判据（q2 与证据判断），不是本票的链接问题。
+
+**测试**：新增 `tests/test_block_linkify.py` 9 条（英文词边界 / 中文子串 / 长词优先不嵌套 / 防自链 / 关联段在正文之后且正文逐字不变 / `write_knowledge_pages` 计 links 且不传候选零回归 / `build_index` 双向登记与 topology 实数 / 未知目标丢弃 / 知识页可读且证据回原文）。全仓 **495 passed**（基线 486 + 9），零回归。
+
+**已知边界**：① `pages.links` 语义扩大为「枢纽页互链 + 知识页块」——navigator 因此能读知识页块，但读出来的证据仍是原文块（证据红线不动）；② 序列 页复活不在本票（W15 精筛把它判掉了，需精筛侧单独决策）；③ 知识页进池后 `pages_read_total` 会涨（+9），换 2.8pp 引用准确率，是否值得留待融合阶段按成本口径再评；④ B05 / B06 要真翻转得动 T19 的停步判据（q2 低但有候选时是否强跳），本票不动。
+
 ---
 ## 建议节奏
 | 阶段 | Tickets | 产出 |

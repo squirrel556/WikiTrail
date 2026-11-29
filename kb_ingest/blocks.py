@@ -8,6 +8,8 @@
 三条硬约束（用户明确要求，改之前先问）：
   1. 原文档不拆：源笔记只读、保持单文件，切出来的块只是 _wiki/知识页/ 下的副本；
   2. 块间不复制文本：0 重叠，把同源的块按序拼接必须**逐字还原**原文正文；
+     W18 的「## 关联」段加在正文之后、上下段导航之前——它不在 page.text 里，
+     所以正文仍是逐字副本（不要改成往正文里插 [[..]]，那会破证据核对）；
   3. 切点要落在语义边界：优先标题 / 空行（段落、列表、表格）边界，
      单段超长时才退到句末标点，且最多往回退 400 字。
 
@@ -254,11 +256,33 @@ def _yaml_str(value: str) -> str:
     return value
 
 
-def render_page(page: WikiPageBlock, doc: ParsedDoc, *, prev_title: str = "", next_title: str = "") -> str:
-    """把一个知识页渲染成 markdown 文本（frontmatter + 正文 + 上下段双链）。
+def _related_targets(text: str, candidates: dict[str, str] | None, title: str) -> list[str]:
+    """扫正文里提到了哪些枢纽页（概念/实体），返回目标正名（按命中顺序去重）。
+
+    W18：只取命中清单，**不改写正文**。知识页正文是原文逐字副本（ENTERPRISE-SCALE-PLAN
+    第 9 条、SPEC.md 的「知识页=逐字副本」红线），把 [[目标|原词]] 插进正文就等于
+    改了原文——证据一落到知识页就会带出方括号。所以这里借 render.linkify_text 的
+    边界/占位符规则跑一遍，只留 picked，渲染时把链接放到页末「## 关联」段。
+    参数 title：本页标题，命中它自己时跳过（防自链）。
+    """
+    if not candidates:
+        return []
+    from kb_ingest.render import linkify_text  # 延迟导入：render 依赖 schema，靠后引入避免包初始化顺序问题
+
+    picked: list[str] = []
+    linkify_text(text, candidates, exclude=title, picked=picked)
+    return picked
+
+
+def render_page(page: WikiPageBlock, doc: ParsedDoc, *, prev_title: str = "", next_title: str = "",
+                link_candidates: dict[str, str] | None = None,
+                related_out: list[str] | None = None) -> str:
+    """把一个知识页渲染成 markdown 文本（frontmatter + 正文 + 关联段 + 上下段双链）。
 
     参数 prev_title / next_title：同源文件里上一块 / 下一块的页面标题，
     空字符串表示没有（整篇页或首尾块）。双链用来顺链接连续读下去。
+    参数 link_candidates：{写法: 目标页正名}（W18，已按长度降序）；正文提到哪些枢纽页，
+    就在页末「## 关联」段列出 [[目标]] 双链——正文一个字都不动（逐字副本红线）。
     """
     title = Path(page_filename(doc.rel_path, page.seq)).stem
     lines = [
@@ -286,6 +310,14 @@ def render_page(page: WikiPageBlock, doc: ParsedDoc, *, prev_title: str = "", ne
         lines.append("")
     lines.append(page.text.rstrip())
     lines.append("")
+    related = _related_targets(page.text, link_candidates, title)
+    if related:
+        if related_out is not None:
+            related_out.extend(related)
+        lines.append("## 关联")
+        lines.append("")
+        lines.append(" ".join(f"[[{target}]]" for target in related))
+        lines.append("")
     nav = []
     if prev_title:
         nav.append(f"← 上一段 [[{prev_title}]]")
@@ -326,16 +358,19 @@ def write_knowledge_pages(
     block_max: int = WIKI_BLOCK_MAX,
     backtrack: int = WIKI_BACKTRACK,
     prune: bool = True,
+    link_candidates: dict[str, str] | None = None,
 ) -> dict:
     """把多篇笔记的知识页写进 <out_dir>/知识页/，返回统计。
 
     参数 out_dir：产物根目录（通常是 <源库>/_wiki）；本函数只写 知识页/ 子目录。
     参数 prune：写完删掉本次没生成的旧知识页（默认开，见 _prune_stale）；
-    返回：{"docs": 篇数, "pages": 页数, "blocks": 分块页数, "whole": 整篇页数, "removed": 删掉的旧页数}。
+    参数 link_candidates：{写法: 目标页正名}（W18）；传了就按正文命中给每页补「## 关联」段，
+                          正文不动（逐字副本红线），链接总数记在 stats["links"]；
+    返回：{"docs", "pages", "blocks", "whole", "removed", "links"}。
     """
     target_dir = Path(out_dir) / "知识页"
     target_dir.mkdir(parents=True, exist_ok=True)
-    stats = {"docs": 0, "pages": 0, "blocks": 0, "whole": 0, "removed": 0}
+    stats = {"docs": 0, "pages": 0, "blocks": 0, "whole": 0, "removed": 0, "links": 0}
     for doc in docs:
         pages = build_wiki_blocks(doc, page_max=page_max, block_max=block_max, backtrack=backtrack)
         if not pages:
@@ -345,7 +380,10 @@ def write_knowledge_pages(
         for i, page in enumerate(pages):
             prev_title = titles[i - 1] if i > 0 else ""
             next_title = titles[i + 1] if i + 1 < len(pages) else ""
-            text = render_page(page, doc, prev_title=prev_title, next_title=next_title)
+            related: list[str] = []
+            text = render_page(page, doc, prev_title=prev_title, next_title=next_title,
+                               link_candidates=link_candidates, related_out=related)
+            stats["links"] += len(related)
             (target_dir / page_filename(doc.rel_path, page.seq)).write_text(text, encoding="utf-8")
             stats["pages"] += 1
             if page.seq == 0:
