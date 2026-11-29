@@ -181,6 +181,9 @@ def judge_wiki(case: dict, evidence_paths: list, citations: list, page_map: dict
         "evidence_coverage": (covered / len(gold)) if gold else 0.0,
         "citation_total": len(cites),
         "citation_accuracy": (cite_in_gold / len(cites)) if cites else 0.0,
+        # W20 批 2b：hit 率（引用集与 gold 交集非空即 1 分）——A04 这类
+        # 「引了两条、一条落在 gold」的题在精确率里只有 0.5，但它确实给出了正确依据。
+        "citation_hit": bool(cite_in_gold),
         "citation_self_consistent": (cite_in_ev / len(cites)) if cites else 0.0,
         "invalid_citation_rate": 0.0,  # 由作答结果覆盖
     }
@@ -202,6 +205,20 @@ def _usage_dict(usage) -> dict:
     u = usage if isinstance(usage, dict) else {}
     return {"input_tokens": int(u.get("input_tokens") or 0),
             "output_tokens": int(u.get("output_tokens") or 0)}
+
+
+REFUSAL_MARKERS = ("未找到足够依据", "没有足够依据", "没有找到足够依据", "证据不足",
+                   "资料不足", "无法回答", "未找到相关", "没有关于")
+
+
+def looks_like_refusal(text: str) -> bool:
+    """答案本身在说「没找到依据」——库外题里这同样算正确拒答。
+
+    W20 实测 D02：系统读到两篇无关笔记后仍明确写「现有证据中没有关于考驾照的内容」，
+    旧判据（只看有没有产出证据）会把它判成答错。判据改成「没证据 或 答案自述没依据」。
+    """
+    t = text or ""
+    return any(marker in t for marker in REFUSAL_MARKERS)
 
 
 def run_navigator_case(case: dict, *, provider, wiki_db, page_map, llm=None, cfg=None,
@@ -270,7 +287,7 @@ def run_navigator_case(case: dict, *, provider, wiki_db, page_map, llm=None, cfg
         "hops": len(state.hops or []),
         "read_pages": read_pages,
         "recall_hit": recall_hit,
-        "correct_refusal": not ev_paths,  # 库外题：没产出证据 = 正确拒答
+        "correct_refusal": (not ev_paths) or looks_like_refusal(answer.get("text") or ""),  # 库外题：没产出证据 或 答案自述没依据
         **score,
     }
 
@@ -332,7 +349,7 @@ def run_legacy_case(case: dict, *, agent, page_map) -> dict:
         "converged": result.get("stop_reason") == STOP_CONVERGED,
         "start_pages": None, "start_hit": None, "hops": None, "read_pages": [],
         "recall_hit": recall_hit,
-        "correct_refusal": not ev_paths,
+        "correct_refusal": (not ev_paths) or looks_like_refusal(answer.get("text") or ""),
         **score,
     }
 
@@ -390,7 +407,7 @@ def run_cards_case(case: dict, *, provider, db_path, cards, page_map,
         "converged": bool(evidence) and not pick.degraded,
         "start_pages": None, "start_hit": None, "hops": None, "read_pages": [],
         "recall_hit": None,  # 卡片层没有候选快照，快照召回不计
-        "correct_refusal": not ev_paths,
+        "correct_refusal": (not ev_paths) or looks_like_refusal(answer_text),
         **score,
     }
 
@@ -450,6 +467,14 @@ def bucket_metrics(rows: list) -> dict:
             return None
         out = {"bucket": name, "count": len(items), "correctness_metric": correctness}
         out.update(summarize_rows(items).get("all") or {})
+        if name == "in_kb":
+            # W20 批 2b：in_kb 报两个数——精确率（每条引用都在 gold，严格）与
+            # hit 率（引用集与 gold 有交集即 1 分，多引不扣杀）。
+            # 历史报告没有 citation_hit 字段时用 citation_accuracy>0 回推（等价定义）。
+            hit = sum(1 for r in items if r.get("citation_hit")
+                      or (r.get("citation_accuracy") or 0) > 0)
+            out["citation_hit_rate"] = hit / len(items)
+            out["citation_precision"] = out.get("citation_accuracy")
         if name == "not_in_kb":
             refuse = sum(1 for r in items if r.get("correct_refusal")) / len(items)
             out["correct_refusal_rate"] = refuse
@@ -509,20 +534,22 @@ def render_markdown(rows: list, metrics: dict, path_q: dict, refusal: dict,
     nik = cur.get("not_in_kb") or {}
     if in_kb or nik:
         lines += ["## 分桶指标（库内 / 库外分母分离）", "",
-                  "| 桶 | 题数 | 决策后命中 | 引用正确率 | 引用自洽率 | 越界引用率 | 正确拒答率 |",
-                  "|---|---:|---:|---:|---:|---:|---:|"]
+                  "| 桶 | 题数 | 决策后命中 | 引用命中率 | 引用精确率 | 引用自洽率 | 越界引用率 | 正确拒答率 |",
+                  "|---|---:|---:|---:|---:|---:|---:|---:|"]
         if in_kb:
             lines.append(
                 f"| 库内（gold 非空） | {in_kb['count']} | {_pct(in_kb.get('decision_hit'))} | "
+                f"{_pct(in_kb.get('citation_hit_rate'))} | "
                 f"{_pct(in_kb.get('citation_accuracy'))} | "
                 f"{_pct(in_kb.get('citation_self_consistent'))} | "
                 f"{_pct(in_kb.get('invalid_citation_rate'))} | — |")
         if nik:
             lines.append(
-                f"| 库外（gold 空） | {nik['count']} | — | — | — | — | "
+                f"| 库外（gold 空） | {nik['count']} | — | — | — | — | — | "
                 f"{_pct(nik.get('correct_refusal_rate'))} |")
         lines += ["",
-                  "> 库外题的正确行为是拒答，正确率按 correct_refusal_rate 计，不参与"
+                  "> 引用命中率 = 引用集与 gold 交集非空的题占比（多引不扣杀，A04 场景）；"
+                  "引用精确率 = 逐条引用落在 gold 的比例。库外题的正确行为是拒答，正确率按 correct_refusal_rate 计，不参与"
                   "引用正确率/决策命中的判定。历史版本（v2–v7 报告的 metrics.all）把库外题"
                   "的 0 分混进同一分母，已不是本表口径，两者**不可直接混比**。"]
     keys = [

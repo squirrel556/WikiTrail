@@ -1690,6 +1690,52 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 **测试**：`tests/test_eval_wiki_v2.py` +4 = `test_bucket_metrics_splits_in_kb_and_not_in_kb`（桶划分与拒答率）、`test_bucket_metrics_keeps_old_all_caliber`（all 旧口径与子桶并存、两者不可混比）、`test_bucket_metrics_empty_bucket_is_none`（单侧桶为 None）、`test_render_markdown_uses_bucket_table`（正文表与警示语）。全仓 **499 passed**（基线 495 + 4）。
 
 **已知边界**：① 历史报告 JSON 里的 `metrics.all` 未回写分桶结果（旧文件保持原样，重算走脚本）；② 本票不做美化——A04 / A09 / B06 / E01 等真损失的题原样留在库内桶低分里；③ 分桶只解决分母，不等于「答案正确率」——评测仍无语义判分，引用链只是代理指标。
+
+## W20 · 综述重构为纯定义句 + 召回三修复 + 口径修正（✅ 已完成 2026-11-29，V2 整改第 21 票）
+
+**票源**：枢纽页综述（W4 起）写成了「3-5 句、说清在本知识库里指什么」，与定义重复又把「收录位置」这类元信息带进候选卡与向量；同时路 B（综述向量）Top1/Top2 < 1.15 时整段丢弃，把本来正确的 Top1 也一起杀掉（B06 实测 Top1 crew 0.631 / Top2 CrewAI 0.567 全过 0.5 下限仍被误杀）。
+
+**核心决策**：枢纽页综述 = 实体/概念的定义本身，一句话（例：多智能体 =「多个 AI 一起协作完成任务」）；讲「它讲了什么」是知识页（_wiki/）的职责，两者分工不重叠。
+
+**批 1 · 路 B 门槛（零 token）**：kb_wiki_search.claim_hits 由「ratio 不达标整段丢」改为「ratio 不达标只留 Top1，Top3+ 丢；绝对下限 0.5 不变」。理由：排序最强的那一条本来就对，分不清只是拿不到补位名额。
+
+**批 2a · crew / CrewAI 归并（零 token）**：data/refined_groups.json 里 crew（零别名，被 CrewAl 错拼组挡住）与 CrewAI 合并为 CrewAI，aliases=[crew, CrewAl]，定义取并集，type=entity，全库 links 与 link_notes.target 同步改名。refine._validate_groups 加别名错拼守卫：别名含 Al/AI、1l/I 这类易混对时，纠正拼写后必须能在本批词表里查到，查不到即丢该别名并登记 LAST_DROPPED_ALIASES（T22 首刀，杜绝把错拼写进 alias_index）。
+
+**批 2b · 口径（零 token）**：评测新增「引用命中率」（引用集与 gold 交集非空即 1 分，多引不扣杀，A04 场景）与「引用精确率」（逐条落在 gold 的比例）双口径，库内库外分母分离（W19 已分桶）；tools/recompute_buckets.py 同步回算 v2→v7 历史报告。
+
+**批 3 · 整篇证据按节扫描（零 token）**：kb_retrieval/evidence_expand.py 新增 _split_blocks / _expand_whole_note——整篇证据（source=wiki_page、无 heading_path/seq）按 Markdown 标题与 WHOLE_NOTE_BLOCK_CHARS=600 在行边界切块，按 query 词出现次数打分，floor = ceil(best×0.6) 过滤弱块，取最强 ≤2 块回补，补进内容带真实行号区间（块首尾空行剥掉，end_line 落在有字的行）。新增 expand_mode=whole-note。
+
+**批 4 · 综述重写与定向重生成（花 token）**：
+
+1. kb_ingest/generate.py 提示词：summary 改为「一句话定义，15~40 字，只有这一句」；SUMMARY_MAX_CHARS=40、SUMMARY_BANNED=(本库/知识库/笔记/清单/被列为/出现在)；_clean_summary(strict=…) 严格模式含禁词即抛错触发重试，最后一次仍带禁词则按句剥离含禁词的句子、留下定义句（实测直接判占位会把定义一起丢掉，33/117 页受害），只剩元信息才写「{词条名}：待补充定义」。
+2. kb_retrieval/vectors.py：编码文本由「正名+别名+定义+综述前 200 字」改为「正名+别名+summary（无综述退回 definition）」，同义重复不再稀释信号；digest 机制自动触发重编（7819c1e2→ebfafc7d→c6ffba73→57f9b663，共三次）。
+3. kb_ingest/render.py：页面定义段直接用 summary，refine 的 definition 降级为兜底。
+4. 定向重生成 124 个有综述的页（无综述的 162 页不动）：117 页成功、7 页失败（3 页 JSON 截断 + 4 页网络 DNS 中断），output token 152,360；补跑 40 页（33 个降级占位 + 7 个失败）修复 19；剩下 18 页模型自己回「待补充定义」——探针证实不是禁词规则打回，而是这些页的原文片段只有元描述、模型按提示词主动写占位。占位不落库，18 页 summary 落成 refine 的 definition（截 40 字并回退到句读边界）；另 Twitter / Medium / 百度 3 页原文是 base64 图片无定义句，同样用 definition。最终 124 条综述全部 ≤40 字、零禁词。
+
+**改动文件**：kb_wiki_search.py、kb_ingest/{generate,refine,render}.py、kb_retrieval/{answerer,evidence_expand,vectors}.py、tools/{eval_wiki_v2,recompute_buckets}.py；测试 test_generate_summary.py（新，10 条）、test_whole_note_scan.py（新，7 条）、test_page_direct_hits.py、test_refine.py、test_vectors_freshness.py、test_answerer_summary_layer.py、test_eval_wiki_v2.py。
+
+**v7 → v8（36 题真模型，data/eval_report_v8_w20.json）**：
+
+| 指标 | v7 | v8 | 变化 |
+|---|---:|---:|---|
+| 库内 引用精确率（28 题） | 91.07% | 92.86% | +1.79pt |
+| 库内 引用命中率 | 92.86% | 96.43% | +3.57pt |
+| 库内 决策后命中 | 92.86% | 96.43% | +3.57pt |
+| 库内 引用自洽率 | 96.43% | 100% | +3.57pt |
+| 库外 拒答正确率（8 题） | 100% | 100% | = |
+| all 引用精确率（旧口径） | 70.83% | 72.22% | +1.39pt |
+| recall@24 | 89.29% | 89.29% | = |
+| 起始页选对率 | 85.71% | 85.71% | = |
+| 收敛率 | 66.67% | 72.22% | +5.55pt |
+| 读页总数 / 绕路率 | 32 / 96.9% | 32 / 96.9% | = |
+| 决策 token（68 次调用） | 28,730 | 27,800 | −3.2% |
+| 作答 token | 53,819 | 51,071 | −5.1% |
+
+逐题翻转 5 题：B06 引用 0→1.0 且转「证据足够」（批 2a 别名命中 + 批 4 综述文本）；C01、B05 由「无值得跳转页」转「证据足够」；C02 反向（引用不变）；B08 1.0→0.5（多引一条无关块，答案仍诚实拒答）。详见 data/eval_v8_w20_flips.md。
+
+**测试**：全仓 524 passed（基线 495 + W20 新增 29）。
+
+**已知边界**：① E01（序列）未翻转——序列枢纽页在精筛阶段就被判掉（票外），批 3 无页可挂，留待复活该页后复测；② B06 验收项「证据含多智能体枢纽页」只部分达成：证据页仍是 CrewAI/Plan/笔记，但引用落进讲多智能体协作的笔记原文，题目 0→1.0；③ 平均耗时 3,531→7,477 ms 来自网络时延与作答重试（C03 曾因 WinError 10054 整题判零，answerer.answer 已加一次重试），非算力变化；④ 库外题判据改为「没证据 或 答案自述没找到依据」（D02 证据非空但明确写「没有关于考驾照的内容」，旧判据误判答错）；⑤ 18 页 summary 来自 refine definition 而非重生成，属兜底而非模型定义。
 ---
 ## 建议节奏
 | 阶段 | Tickets | 产出 |

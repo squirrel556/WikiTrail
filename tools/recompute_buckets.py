@@ -51,6 +51,10 @@ def _pt(value) -> str:
 def recompute(v2, path: Path) -> dict:
     data = json.loads(path.read_text(encoding="utf-8"))
     rows = data.get("rows") or []
+    # W20 批 2b：历史报告没有 citation_hit 字段，用「精确率 > 0」回推
+    # （引用集与 gold 交集非空 ⟺ 至少一条引用落在 gold），两者定义等价。
+    for row in rows:
+        row.setdefault("citation_hit", (row.get("citation_accuracy") or 0) > 0)
     buckets = v2.bucket_metrics(rows)
     old_all = (data.get("metrics") or {}).get("all") or {}
     return {"rows": rows, "buckets": buckets, "old_all": old_all,
@@ -66,20 +70,21 @@ def render_table(v2, versions: list, results: dict) -> str:
         "库外题的正确行为是拒答，正确率按 correct_refusal_rate 计。",
         "- 旧 all 口径把库外题当 0 分计入分母，故与分桶数差 15–20pt，"
         "**两者不可直接混比**。", "",
-        "| 版本 | 引擎 | 题数 | 库内题数 | 库内 决策命中 | 库内 引用正确率 | "
-        "库外题数 | 库外 正确拒答率 | 旧 all 引用正确率 | 旧 all 决策命中 |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| 版本 | 引擎 | 题数 | 库内题数 | 库内 决策命中 | 库内 引用命中率 | "
+        "库内 引用精确率 | 库外题数 | 库外 正确拒答率 | 旧 all 引用正确率 | 旧 all 决策命中 |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for tag, path, _desc in versions:
         r = results.get(tag)
         if not r:
-            lines.append(f"| {tag} | — | — | — | — | — | — | — | — | — |（缺报告）")
+            lines.append(f"| {tag} | — | — | — | — | — | — | — | — | — | — |（缺报告）")
             continue
         in_kb = r["buckets"].get("in_kb") or {}
         nik = r["buckets"].get("not_in_kb") or {}
         lines.append(
             f"| {tag} | {r['engine'] or '—'} | {r['count']} | {in_kb.get('count', 0)} | "
-            f"{_pct(in_kb.get('decision_hit'))} | {_pct(in_kb.get('citation_accuracy'))} | "
+            f"{_pct(in_kb.get('decision_hit'))} | {_pct(in_kb.get('citation_hit_rate'))} | "
+            f"{_pct(in_kb.get('citation_accuracy'))} | "
             f"{nik.get('count', 0)} | {_pct(nik.get('correct_refusal_rate'))} | "
             f"{_pct(r['old_all'].get('citation_accuracy'))} | "
             f"{_pct(r['old_all'].get('decision_hit'))} |")

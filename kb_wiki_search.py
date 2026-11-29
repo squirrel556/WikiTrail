@@ -301,9 +301,10 @@ class WikiSearch:
 # 路 A 每个词项最多取几页（W13 任务书：别名精确优先于 LIKE，每词取前 3）。
 DIRECT_PER_TERM = 3
 
-# 路 B 的相对门槛：Top1 至少比 Top2 高 15% 才算「模型分得清」，达不到整段丢弃。
-# 与 vectors.search 的 RELATIVE_CUTOFF=0.93（「分不清就都交出去」）语义相反：
-# 起始页这里要的是「有把握才交」——语义候选排最后补位，乱猜不如不补。
+# 路 B 的相对门槛：Top1 至少比 Top2 高 15% 才算「模型分得清」。
+# W20 批 1 修正语义：分不清时**只保留 Top1**（此前整段丢弃，B06 实测
+# Top1 crew 0.631 / Top2 CrewAI 0.567 / Top3 多智能体 0.559 三条都过绝对下限、
+# 语义也相关，却被整段误杀）。分不清 1 和 2 就取首名，Top3+ 丢掉。
 CLAIM_RATIO = 1.15
 CLAIM_TOP_K = 3
 
@@ -359,8 +360,10 @@ def claim_hits(query: str, *, db_path=None, vector_path=None,
 
     门槛两层（与 vectors 模块三条硬约束同一精神）：
       绝对下限 min_score（缺省 vectors.MIN_SCORE）：低于它说明八竿子打不着；
-      相对门槛 ratio（缺省 1.15，W13 任务书指定）：Top1 不足 Top2 的 1.15 倍
-      说明模型分不清，**整段丢弃**。
+      相对门槛 ratio（缺省 1.15）：Top1 不足 Top2 的 1.15 倍说明模型分不清
+      前两名——**只保留 Top1**（W20 批 1：此前整段丢弃，零信息；现在取首名
+      仍比不补强，且 Top3+ 一律丢，不给模糊候选堆里塞噪声）。
+    绝对下限仍是硬门：Top1 都低于 min_score 时返回 []。
     向量文件不存在（没跑过建库/向量化）或损坏时安静缺席返回 []，
     不拖垮另外两路。别名不走向量（短文本歧义大，只走路 A）。
     """
@@ -401,7 +404,8 @@ def claim_hits(query: str, *, db_path=None, vector_path=None,
     if top1 < floor:
         return []
     if len(order) >= 2 and top1 < ratio * float(sims[order[1]]):
-        return []
+        # W20 批 1：分不清前两名 → 只取首名（绝对下限上面已过），不再整段丢弃。
+        return [(names[order[0]], top1)]
     # floor 逐条生效：Top1 过下限只说明「这路有戏」，低分尾巴（< MIN_SCORE）
     # 仍是八竿子打不着，别让它们借 top1 的光混进起始页候选。
     return [(names[i], float(sims[i])) for i in order if float(sims[i]) >= floor]

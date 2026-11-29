@@ -85,8 +85,12 @@ SYSTEM_PROMPT = """你在给一个个人知识库写词条。用户会给你：
 
 请输出三样东西，只能依据给定片段，不许使用片段以外的知识：
 
-1. summary：3-5 句、150 字以内的概述。说清"在这个知识库里它指什么、用来做什么"。
-   如果片段不足以支撑概括，就写短一点，不要硬凑。
+1. summary：一句话定义，15~40 字。像百科词条的定义句那样直接说「它是什么」。
+   例：词条「多智能体」→「由多个智能体协同分工、共同完成任务的 AI 系统形态」；
+   词条「RAG」→「先检索资料再生成的问答技术」。
+   只写这一句。不要写它在库中的地位、出现在哪篇笔记、被列为什么——
+   「讲它讲了什么」是知识页的职责，枢纽页综述不承担。
+   片段不足以支撑定义时就写「{词条名}：待补充定义」，不要硬凑。
 2. points：3-5 条关键要点，每条 40 字以内，**必须以 [编号] 结尾标注出处**，
    编号必须是给定片段的编号。写不出带出处的要点就不要写。
 3. link_notes：给每个相关词条一句说明（40 字以内），说清"它和本词条是什么关系"。
@@ -94,6 +98,45 @@ SYSTEM_PROMPT = """你在给一个个人知识库写词条。用户会给你：
 
 输出只给 JSON：
 {"summary":"...","points":["先检索再生成，解决知识过时 [1]"],"link_notes":[{"target":"大语言模型","note":"被检索增强的那一端"}]}"""
+
+
+SUMMARY_MAX_CHARS = 40
+SUMMARY_BANNED = ("本库", "知识库", "笔记", "清单", "被列为", "出现在")
+
+
+def _clean_summary(raw: str, canonical: str, *, strict: bool) -> str:
+    """校验综述是不是一句定义，返回可落库的文本。
+
+    参数 strict：还有重试机会时为 True——禁词/超长都抛错让 generate_for_group 重试；
+    最后一次仍不合格才降级（禁词→待补充定义，超长→截到 40 字）。
+    为什么宁可重试也不收下：综述会进页面正文、候选卡摘要和向量编码，
+    写成「本库中它被列为…」这种流水账会同时污染三处，且下游无法分辨。
+    """
+    text = " ".join(str(raw or "").split()).strip()
+    if not text:
+        return ""
+    for word in SUMMARY_BANNED:
+        if word in text:
+            if strict:
+                raise ValueError(
+                    f"summary 里出现了「{word}」这类说明它在哪里、被怎么收录的话；"
+                    "请只写它是什么（15~40 字的一句话定义）"
+                )
+            # 最后一次仍带着收录说明：按句剥离含禁词的句子，留下真正的定义部分。
+            # 直接判成「待补充定义」会把定义句一起丢掉——实测 33/117 页这么掉的，
+            # 全是 智能体/大语言模型/MCP 这种最该有定义的高频页。
+            parts = re.split(r"(?<=[。！？；])", text)
+            kept = [p for p in parts if p.strip() and not any(w in p for w in SUMMARY_BANNED)]
+            cleaned = "".join(kept).strip(" 　，,、")
+            if len(cleaned) >= 8:
+                return cleaned[:SUMMARY_MAX_CHARS]
+            return f"{canonical}：待补充定义"
+    if strict and len(text) > SUMMARY_MAX_CHARS:
+        raise ValueError(
+            f"summary 有 {len(text)} 字，超过 {SUMMARY_MAX_CHARS} 字；"
+            "请压成一句话定义，只留「它是什么」"
+        )
+    return text[:SUMMARY_MAX_CHARS]
 
 
 def _split_sentences(text: str) -> list[str]:
@@ -166,13 +209,16 @@ def _validate(
     evidence: list[dict],
     neighbors: list[str],
     allow_summary: bool,
+    strict_summary: bool = True,
 ) -> tuple[WikiPage, int]:
     """校验模型输出，返回 (内容, 被丢弃的要点数)。
 
     校验三件事：
       1. points 里的 [n] 必须落在 1..片段数 之间——引用不到出处的句子一律丢弃；
       2. link_notes 的 target 必须是给定的相关词条，模型自创的一律丢弃；
-      3. summary 超长就截断（不重试，长一点不影响正确性）。
+      3. summary 必须是"它是什么"的一句话（W20 批 4）：出现「本库/知识库/笔记…」
+         这类说明收录位置的话、或超过 40 字，strict 下抛错让上层重试；
+      4. 最后一次重试仍不合格才降级：禁词→「{词条名}：待补充定义」，超长→截到 40 字。
     """
     payload = json.loads(content)
     dropped = 0
@@ -198,7 +244,11 @@ def _validate(
         if target in allowed:
             notes.append(LinkNote(target=target, note=str(item.get("note") or "")))
 
-    summary = str(payload.get("summary") or "").strip() if allow_summary else ""
+    summary = (
+        _clean_summary(payload.get("summary"), canonical, strict=strict_summary)
+        if allow_summary
+        else ""
+    )
     # 来源按片段顺序去重，供页面上 [n] 对照
     ordered_sources = list(dict.fromkeys(e["source"] for e in evidence))
     # 片段清单原样带出（含行号）：页面上的 [n] 按这个顺序编号才有处可查
@@ -242,7 +292,8 @@ def generate_for_group(
             in_tok += LAST_LLM_USAGE.get("input_tokens", 0)
             out_tok += LAST_LLM_USAGE.get("output_tokens", 0)
             content, dropped = _validate(
-                json.dumps(payload, ensure_ascii=False), g.canonical, evidence, neighbors, allow_summary
+                json.dumps(payload, ensure_ascii=False), g.canonical, evidence, neighbors, allow_summary,
+                strict_summary=attempt < max_retries,      # 最后一轮不再重试，按降级规则收下
             )
             return content, dropped, in_tok + out_tok
         except Exception as exc:                     # noqa: BLE001

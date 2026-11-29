@@ -424,11 +424,12 @@ def test_load_baseline_shapes(tmp_path):
 
 # ---------- W19：库内/库外分桶（metrics.all 的子桶）----------
 
-def _bucket_row(gold, citation=1.0, refusal=False, decision=True):
+def _bucket_row(gold, citation=1.0, refusal=False, decision=True, hit=None):
     """一题最小行：gold 空 = 库外题，correct_refusal 表示是否正确拒答。"""
     return {"id": "X", "type": "alias" if gold else "not_in_kb",
             "decision_hit": decision, "evidence_coverage": 1.0,
             "citation_total": 1, "citation_accuracy": citation,
+            "citation_hit": (citation > 0) if hit is None else hit,
             "citation_self_consistent": citation, "invalid_citation_rate": 0.0,
             "elapsed_ms": 100.0, "gold": gold, "correct_refusal": refusal,
             "decision_tokens": {"input_tokens": 10, "output_tokens": 2},
@@ -477,8 +478,49 @@ def test_render_markdown_uses_bucket_table():
                             "navigator", {"cases": "c.json", "wiki_db": "w", "db": "d"})
     assert "## 分桶指标（库内 / 库外分母分离）" in md
     assert "| 库内（gold 非空） | 1 | 100.0% | 100.0% |" in md
-    assert "| 库外（gold 空） | 1 | — | — | — | — | 100.0% |" in md
+    assert "| 库外（gold 空） | 1 | — | — | — | — | — | 100.0% |" in md
     assert "不可直接混比" in md
     # 旧 all 口径表格保留但已标注，不与分桶表混比
     assert "## 与基线对比（all 口径，含库外题分母）" in md
 
+def test_bucket_metrics_reports_hit_rate_and_precision():
+    """W20 批 2b：in_kb 同时报 hit 率（交集非空即 1）与精确率（逐条严格）。"""
+    rows = [_bucket_row(["RAG"], 1.0),                      # 全对
+            _bucket_row(["Agent"], 0.5, hit=True),          # A04 型：引两条一条对
+            _bucket_row(["Skill"], 0.0, hit=False)]         # 全错
+    in_kb = V2.bucket_metrics(rows)["in_kb"]
+    assert in_kb["citation_hit_rate"] == pytest.approx(2 / 3)
+    assert in_kb["citation_accuracy"] == pytest.approx((1.0 + 0.5 + 0.0) / 3)
+    assert in_kb["citation_precision"] == in_kb["citation_accuracy"]
+
+
+def test_bucket_metrics_hit_rate_derived_from_old_rows():
+    """历史行没有 citation_hit：用「精确率 > 0」回推（v5 三题手算）。"""
+    rows = [_bucket_row(["A04"], 0.5), _bucket_row(["B08"], 0.5),
+            _bucket_row(["C01"], 0.667), _bucket_row(["B06"], 0.0)]
+    for r in rows:
+        r.pop("citation_hit")
+    in_kb = V2.bucket_metrics(rows)["in_kb"]
+    # 三条都至少有一条引用落在 gold -> 3/4；B06 一条没对 -> 0
+    assert in_kb["citation_hit_rate"] == pytest.approx(0.75)
+    assert in_kb["citation_accuracy"] == pytest.approx((0.5 + 0.5 + 0.667 + 0.0) / 4)
+
+
+def test_judge_wiki_sets_citation_hit():
+    """judge_wiki 直接产 citation_hit：引两条一条对 -> hit True、精确率 0.5。"""
+    case = {"gold": ["RAG"]}
+    page_map = {}
+    cites = [{"n": 1, "rel_path": "RAG"}, {"n": 2, "rel_path": "无关页"}]
+    score = V2.judge_wiki(case, ["RAG"], cites, page_map)
+    assert score["citation_hit"] is True
+    assert score["citation_accuracy"] == pytest.approx(0.5)
+    # 无引用 -> hit False（不是 None，否则分桶求和会崩）
+    empty = V2.judge_wiki(case, [], [], page_map)
+    assert empty["citation_hit"] is False
+
+def test_looks_like_refusal_detects_explicit_insufficient_answer():
+    """W20 D02：证据非空但答案自述「没有关于…」——同样算正确拒答。"""
+    assert V2.looks_like_refusal("知识库未找到足够依据：现有证据中没有关于考驾照的内容。")
+    assert V2.looks_like_refusal("现有证据中未找到足够依据。")
+    assert not V2.looks_like_refusal("RAG 是检索增强生成，先检索再生成。[1]")
+    assert not V2.looks_like_refusal("")

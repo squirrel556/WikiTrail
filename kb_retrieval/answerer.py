@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import asdict, dataclass, field
 
 from kb_citation import compose_with_citations
@@ -212,7 +213,7 @@ def answer(
         # W14 第 3 步：证据按节回补（替换旧 [:600] 硬切）。在 build_evidence 之前
         # 的字典阶段做（expand_evidence 的输入输出都是证据字典，形状天然对齐），
         # 功能上即任务书要求的「build_evidence 之后、build_prompt 之前」完成回补。
-        evidence = expand_evidence(conn, evidence)
+        evidence = expand_evidence(conn, evidence, query=query)
     ev = build_evidence(evidence)
     if not ev or not any(e.source != "wiki-summary" for e in ev):
         return AnswerResult(text="知识库未找到足够依据：本次检索没有可用原文证据。",
@@ -226,12 +227,21 @@ def answer(
         from kb_llm import chat_completion
         llm = chat_completion
 
-    try:
-        action = llm(messages, cfg) if cfg is not None else llm(messages, {})
-    except Exception as exc:
-        # 回答模型失败：明确报错，不假装已作答（引用校验无从谈起）
-        return AnswerResult(text=f"回答模型调用失败：{exc}", insufficient=True,
-                            no_valid_citation=True, error=str(exc))
+    # W20：回答是一次性网络调用，偶发 WinError 10054/超时会整题判零（实测 C03）。
+    # 重试一次再报错，仍失败才如实写进答案（不假装已作答）。
+    last_exc = None
+    for attempt in range(2):
+        try:
+            action = llm(messages, cfg) if cfg is not None else llm(messages, {})
+            last_exc = None
+            break
+        except Exception as exc:  # noqa: BLE001 - 网络/协议异常统一重试一次
+            last_exc = exc
+            if attempt == 0:
+                time.sleep(1.5)
+    if last_exc is not None:
+        return AnswerResult(text=f"回答模型调用失败：{last_exc}", insufficient=True,
+                            no_valid_citation=True, error=str(last_exc))
 
     if not isinstance(action, dict) or action.get("action") != "answer":
         return AnswerResult(text="回答模型未返回 answer 动作", insufficient=True,

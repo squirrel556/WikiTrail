@@ -13,6 +13,7 @@ import json
 
 import pytest
 
+from kb_ingest import refine as R
 from kb_ingest.refine import (
     SYSTEM_PROMPT,
     _coerce_group,
@@ -47,7 +48,7 @@ def _c(term: str, freq: int) -> TermCandidate:
 def test_validate_accepts_grouped_output():
     payload = json.dumps({"groups": [
         {"canonical": "大模型", "aliases": ["大语言模型", "LLM"],
-         "type": "concept", "definition": "参数规模巨大的语言模型", "confidence": 0.9},
+         "type": "concept", "confidence": 0.8, "definition": "参数规模巨大的语言模型", "confidence": 0.9},
     ]}, ensure_ascii=False)
     out = _validate_groups(payload, ["大模型", "大语言模型", "LLM"])
     assert len(out) == 1
@@ -73,7 +74,7 @@ def test_validate_rejects_missing_groups_key():
 def test_validate_reports_missing_terms():
     """漏词必须报出来——否则这个词悄悄没有结果，建库时凭空消失。"""
     payload = json.dumps({"groups": [
-        {"canonical": "微服务", "aliases": [], "type": "concept",
+        {"canonical": "微服务", "aliases": [], "type": "concept", "confidence": 0.8,
          "definition": "x", "confidence": 0.9},
     ]}, ensure_ascii=False)
     with pytest.raises(ValueError, match="漏了这些词"):
@@ -83,7 +84,7 @@ def test_validate_reports_missing_terms():
 def test_validate_accepts_rejected_terms():
     """不建页的词进 rejected 数组即算交代过——223 页的库不能因为拒建词静默缩水。"""
     payload = json.dumps({"groups": [
-        {"canonical": "微服务", "aliases": [], "type": "concept",
+        {"canonical": "微服务", "aliases": [], "type": "concept", "confidence": 0.8,
          "definition": "x", "confidence": 0.9},
     ], "rejected": ["容器化", " 系统 "]}, ensure_ascii=False)
     out = _validate_groups(payload, ["微服务", "容器化", "系统"])
@@ -100,9 +101,9 @@ def test_validate_rejects_bad_rejected_shape():
 def test_validate_rejects_duplicate_membership():
     """同一个词出现在两个组里，会导致两页争夺同一个别名。"""
     payload = json.dumps({"groups": [
-        {"canonical": "RAG", "aliases": ["检索增强"], "type": "concept",
+        {"canonical": "RAG", "aliases": ["检索增强"], "type": "concept", "confidence": 0.8,
          "definition": "x", "confidence": 0.9},
-        {"canonical": "检索增强", "aliases": [], "type": "concept",
+        {"canonical": "检索增强", "aliases": [], "type": "concept", "confidence": 0.8,
          "definition": "y", "confidence": 0.8},
     ]}, ensure_ascii=False)
     with pytest.raises(ValueError, match="重复"):
@@ -248,7 +249,7 @@ def test_merge_groups_skips_llm_for_single_group(monkeypatch):
 
 def test_coerce_group_accepts_legacy_term_field():
     """旧结果里字段叫 term，要能直接读进来做离线归并（省一次 50 万 token）。"""
-    raw = {"term": "Agent", "aliases": ["智能体"], "type": "concept",
+    raw = {"term": "Agent", "aliases": ["智能体"], "type": "concept", "confidence": 0.8,
            "definition": "能自主执行任务的智能体", "links": [], "confidence": 0.9}
     g = _coerce_group(raw)
     assert g.canonical == "Agent" and g.aliases == ["智能体"]
@@ -286,7 +287,7 @@ def test_empty_terms_returns_empty():
 def test_validate_rejects_canonical_outside_batch_terms():
     """canonical 必须是本批输入词的原词，不能改写成更通用的同义词。"""
     payload = json.dumps({"groups": [
-        {"canonical": "模型", "aliases": ["大语言模型"], "type": "concept",
+        {"canonical": "模型", "aliases": ["大语言模型"], "type": "concept", "confidence": 0.8,
          "definition": "x", "confidence": 0.9},
     ]}, ensure_ascii=False)
     with pytest.raises(ValueError, match="canonical 必须是本批输入词"):
@@ -296,7 +297,7 @@ def test_validate_rejects_canonical_outside_batch_terms():
 def test_validate_allows_in_batch_low_frequency_canonical():
     """规则只拦「不在输入词里」，拦不住频次判断（那是模型的活）。"""
     payload = json.dumps({"groups": [
-        {"canonical": "大语言模型", "aliases": ["LLM"], "type": "concept",
+        {"canonical": "大语言模型", "aliases": ["LLM"], "type": "concept", "confidence": 0.8,
          "definition": "x", "confidence": 0.9},
     ]}, ensure_ascii=False)
     out = _validate_groups(payload, ["大语言模型", "LLM"])
@@ -311,3 +312,35 @@ def test_system_prompt_prefers_specific_canonical():
     """
     assert "指称最具体" in SYSTEM_PROMPT
     assert "「大语言模型」不要写成「模型」" in SYSTEM_PROMPT
+
+def test_validate_drops_misread_alias_outside_batch_terms():
+    """别名错拼（CrewAl）：纠正后查不到本批词表 -> 丢掉该别名，其余保留。"""
+    content = json.dumps({"groups": [{
+        "canonical": "crew", "aliases": ["CrewAl", "多智能体"],
+        "definition": "多智能体协作框架。", "type": "entity", "confidence": 0.8,
+    }], "rejected": []}, ensure_ascii=False)
+    groups = _validate_groups(content, ["crew", "多智能体"])
+    assert groups[0].aliases == ["多智能体"], groups[0].aliases
+    assert R.LAST_DROPPED_ALIASES == ["crew:CrewAl"]
+
+
+def test_validate_keeps_misread_alias_when_corrected_in_batch():
+    """别名错拼但纠正后能在本批词表查到（CrewAl->CrewAI）-> 保留。"""
+    content = json.dumps({"groups": [{
+        "canonical": "crew", "aliases": ["CrewAl"],
+        "definition": "多智能体框架。", "type": "entity", "confidence": 0.8,
+    }], "rejected": []}, ensure_ascii=False)
+    groups = _validate_groups(content, ["crew", "CrewAI"])
+    # 纠错后落库的是纠正写法（错拼 CrewAl 不写进 alias_index）
+    assert groups[0].aliases == ["CrewAI"]
+    assert R.LAST_DROPPED_ALIASES == []
+
+
+def test_validate_normal_alias_untouched():
+    """不含易混字形的别名原样保留（同义词不受这条规则影响）。"""
+    content = json.dumps({"groups": [{
+        "canonical": "RAG", "aliases": ["检索增强生成"],
+        "definition": "先检索再生成。", "type": "concept", "confidence": 0.8,
+    }], "rejected": []}, ensure_ascii=False)
+    groups = _validate_groups(content, ["RAG"])
+    assert groups[0].aliases == ["检索增强生成"]

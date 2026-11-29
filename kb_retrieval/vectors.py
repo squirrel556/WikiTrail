@@ -103,11 +103,13 @@ def _page_texts(db_path) -> tuple[list, list, str]:
         #   只编码「智能体」三个字时，查「那个能自己干活的AI」相似度不到 0.5，召回失败；
         #   拼上「能自主规划、调用工具并执行任务」之后，语义对得上了。
         #   名字负责"叫什么"，定义负责"是什么"，两者都要。
-        # W13 再拼综述前 200 字：起始页路 B（claim_hits）拿「换说法的问题」对综述做语义匹配，
-        # 综述讲"这页都讲了什么"，比一句话定义更能接住口语问法。
-        #   summary 为空（旧库 / W4 之前建的页）时 filter(None) 自然跳过，退化为原编码，不特判。
+        # W20 批 4：综述改成"它是什么"的一句话定义后，编码不再拼 definition——
+        #   两者说的是同一件事，拼在一起只是把同一句话稀释两遍，反而压低相似度。
+        #   summary 缺失的页（单来源页按设计不写综述、W4 之前的旧库）退回 definition：
+        #   只编码名字是实测失败的写法（见上），缺定义句时 definition 就是最近的替代。
         summary = r["summary"] if "summary" in r.keys() else ""
-        texts.append(" ".join(filter(None, [r["canonical"], *aliases, r["definition"], (summary or "")[:200]])))
+        body = (summary or "").strip() or r["definition"]
+        texts.append(" ".join(filter(None, [r["canonical"], *aliases, body])))
     return names, texts, _digest_of(texts)
 
 

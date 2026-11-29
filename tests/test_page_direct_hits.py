@@ -162,7 +162,7 @@ def test_claim_text_strips_question_frame(monkeypatch):
 
 
 def test_claim_hits_threshold_ratio(tmp_path, monkeypatch):
-    """Top1 与 Top2 拉开 15% 以上才交：分得清 -> 全交；分不清 -> 整段丢弃。"""
+    """Top1 与 Top2 拉开 15% 以上才全交；分不清 -> 只留 Top1（W20 批 1）。"""
     db_path = make_wiki_db(tmp_path)
     names = ["模型上下文协议", "检索增强生成", "智能体"]
     # 页面综述向量：MCP/智能体对查询方向都远，RAG 正对
@@ -179,10 +179,49 @@ def test_claim_hits_threshold_ratio(tmp_path, monkeypatch):
     # 低分尾巴（< MIN_SCORE=0.5）不借 top1 的光混进结果
     assert all(score >= 0.5 for _n, score in hits), hits
 
-    # 两页对查询几乎同分（0.9332 vs 0.8308，差 <15%）：模型分不清，整段丢弃
+    # 两页对查询几乎同分（0.9332 vs 0.8308，差 <15%）：分不清前两名 -> 只留 Top1
     q2 = _claim_text("模糊的问题")
     fake.vecs[q2] = [0.78, 0.62, 0.0]
-    assert claim_hits("模糊的问题", db_path=db_path) == []
+    ambiguous = claim_hits("模糊的问题", db_path=db_path)
+    assert [n for n, _s in ambiguous] == ["检索增强生成"], ambiguous
+
+
+def test_claim_hits_ratio_low_keeps_only_top1(tmp_path, monkeypatch):
+    """W20 批 1 三场景：ratio 0.9 只回 Top1；ratio 1.3 回 TopK；全低于 0.5 回空。
+
+    B06 实测 Top1 crew 0.631 / Top2 CrewAI 0.567 / Top3 多智能体 0.559——
+    三条都过绝对下限且语义相关，旧逻辑整段丢弃，等于这一路白跑。
+    """
+    names = ["CrewAI", "crew", "多智能体"]
+    fake = FakeEmbed()
+    monkeypatch.setattr("kb_vector.embed_texts", fake)
+
+    def _setup(sub: str, matrix):
+        """每个场景独立目录：npz 的 digest 与本库逐题绑定，混用会互相判过期。"""
+        d = tmp_path / sub
+        d.mkdir()
+        db = make_wiki_db(d)
+        make_npz(d, names, matrix, db_path=db)
+        return db
+
+    # 场景一：分不清（Top1/Top2 ≈ 1.09 < 1.15）-> 只回 Top1，Top3 不借光
+    db1 = _setup("s1", [[1.0, 0.0, 0.0], [0.92, 0.39, 0.0], [0.86, 0.51, 0.0]])
+    fake.vecs[_claim_text("多智能体怎么协作")] = [1.0, 0.0, 0.0]
+    got = claim_hits("多智能体怎么协作", db_path=db1)
+    assert [n for n, _s in got] == ["CrewAI"], got
+
+    # 场景二：分得清（Top1/Top2 = 1.30）-> 回全部过下限的 TopK
+    db2 = _setup("s2", [[1.0, 0.0, 0.0], [0.769, 0.639, 0.0], [0.6, 0.8, 0.0]])
+    fake.vecs[_claim_text("分得清的问题")] = [1.0, 0.0, 0.0]
+    got2 = claim_hits("分得清的问题", db_path=db2)
+    assert [n for n, _s in got2] == ["CrewAI", "crew", "多智能体"], got2
+    assert all(s >= 0.5 for _n, s in got2), got2
+
+    # 场景三：全低于绝对下限 -> 空（Top1 都八竿子打不着，不因"只留 Top1"而豁免）
+    db3 = _setup("s3", [[1.0, 0.0, 0.0], [0.92, 0.39, 0.0], [0.97, 0.24, 0.0]])
+    fake.vecs[_claim_text("毫不相关")] = [0.0, 1.0, 0.0]
+    assert claim_hits("毫不相关", db_path=db3) == []
+
 
 
 def test_claim_hits_absolute_floor(tmp_path, monkeypatch):
@@ -334,7 +373,11 @@ def test_legacy_7col_db_no_crash(tmp_path, monkeypatch):
 
 
 def test_vectors_build_includes_summary(tmp_path, monkeypatch):
-    """build 的编码文本拼进综述前 200 字：名字+别名+定义+综述一起编码。"""
+    """build 的编码文本 = 名字+别名+综述（W20 批 4）。
+
+    综述已改成"它是什么"的一句话定义，与 definition 同义；
+    两个都拼等于把同一句话稀释两遍，所以有综述时不再拼 definition。
+    """
     db_path = make_wiki_db(tmp_path)
     fake = FakeEmbed()
     monkeypatch.setattr("kb_vector.embed_texts", fake)
@@ -343,7 +386,7 @@ def test_vectors_build_includes_summary(tmp_path, monkeypatch):
     assert res["entities"] == 3
     joined = " || ".join(fake.captured)
     assert "讲规划、记忆、工具调用" in joined  # 智能体页的综述进了编码文本
-    assert "能自主规划并执行任务" in joined  # 定义仍在
+    assert "能自主规划并执行任务" not in joined  # 有综述就不再拼定义（同义重复）
 
 
 def test_vectors_build_legacy_db_without_summary(tmp_path, monkeypatch):

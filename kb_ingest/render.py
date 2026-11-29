@@ -356,6 +356,8 @@ def render(
     body_targets: dict[str, list[str]] = {}
     for canonical, g in groups.items():
         content = contents.get(canonical)
+        # W20 批 4：综述就是定义句，正文开头这段直接用 summary，不再"定义一段 + 综述一段"；
+        #   refine 给的 definition 只在没有综述时兜底（单来源页按设计不写综述）。
         raw_body = content.summary if content and content.summary else g.definition
         picked: list[str] = []
         body_texts[canonical], added = _linkify(raw_body, ordered, exclude=canonical, picked=picked)

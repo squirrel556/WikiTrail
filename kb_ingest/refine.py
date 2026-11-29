@@ -187,6 +187,24 @@ def _format_batch(batch: list[tuple[str, TermCandidate]], max_contexts: int) -> 
     return "\n".join(lines)
 
 
+# W20 批 2a（T22 首刀）：别名里的易混错拼。
+# 实测 refine 把 CrewAI 的错拼写法「CrewAl」（小写 l 冒充大写 I）收进别名——
+# 这种别名在 alias_index 里永远检索不到（用户不会这么打），只会稀释归一化。
+# 规则：别名含易混字形时，纠正拼写后必须能在本批词表里查到；查不到就丢该别名。
+_CONFUSABLE_PAIRS = (("Al", "AI"), ("1l", "Il"), ("l1", "Il"), ("I1", "Il"))
+
+# 最近一次校验里被丢掉的别名（供 refine_batch 打印，避免"静默"少字段）
+LAST_DROPPED_ALIASES: list[str] = []
+
+
+def _correct_misread(word: str) -> str:
+    """把易混字形纠正成常见写法（Al→AI、1l/I1→Il）。没有可纠正点时返回空串。"""
+    out = word
+    for bad, good in _CONFUSABLE_PAIRS:
+        out = out.replace(bad, good)
+    return out if out != word else ""
+
+
 def _validate_groups(content: str, expected: list[str]) -> list[RefinedGroup]:
     """把模型输出校验成 RefinedGroup 列表，并把问题说成人话。
 
@@ -224,6 +242,19 @@ def _validate_groups(content: str, expected: list[str]) -> list[RefinedGroup]:
             raise ValueError(
                 f"canonical 必须是本批输入词里的原词，「{group.canonical}」不在输入词中"
                 "（不要改写成更通用/更短的同义词，同义写法放进 aliases）")
+
+    # W20 批 2a：别名错拼守卫（见 _CONFUSABLE_PAIRS 注释）。
+    LAST_DROPPED_ALIASES.clear()
+    for group in groups:
+        kept_aliases: list[str] = []
+        for alias in group.aliases:
+            fixed = _correct_misread(alias)
+            if fixed and fixed not in expected_set:
+                LAST_DROPPED_ALIASES.append(f"{group.canonical}:{alias}")
+                continue
+            # 纠正得到的写法才落库：错拼本身（CrewAl）不进 alias_index
+            kept_aliases.append(fixed or alias)
+        group.aliases = kept_aliases
 
     # rejected：模型判定不建页的词，必须原样抄回来。
     # 为什么要求它抄回来而不是允许直接省略：省略和「模型截断/偷懒」在输出上无法区分，
@@ -275,6 +306,10 @@ def refine_batch(
             in_tok += LAST_LLM_USAGE.get("input_tokens", 0)
             out_tok += LAST_LLM_USAGE.get("output_tokens", 0)
             groups = _validate_groups(json.dumps(payload, ensure_ascii=False), expected)
+            if LAST_DROPPED_ALIASES:
+                # 不静默：丢别名是设计行为，但必须能看见（W20 红线：零静默失败）
+                print(f"  ⚠ 丢弃 {len(LAST_DROPPED_ALIASES)} 个错拼别名："
+                      f"{'、'.join(LAST_DROPPED_ALIASES[:5])}")
             return groups, in_tok, out_tok
         except Exception as exc:                     # noqa: BLE001
             # 网络错误、空 content、字段不合规都在这里：都当成"这一轮没成功"

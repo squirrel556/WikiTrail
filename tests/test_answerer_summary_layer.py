@@ -200,3 +200,17 @@ def test_only_summary_skips_llm():
     assert result.insufficient is True
     assert result.no_valid_citation is True
     assert "未找到足够依据" in result.text
+
+def test_answer_retries_once_on_transient_error():
+    """W20：C03 实测网络 10054 把整题打成 0 分，回答调用要重试一次再报错。"""
+    calls = []
+
+    def flaky(messages, cfg):
+        calls.append(1)
+        if len(calls) == 1:
+            raise ConnectionResetError("远程主机强迫关闭了一个现有的连接")
+        return {"action": "answer", "answer": "RAG 是先检索再生成的技术。[1]"}
+
+    res = answer("RAG 是什么", [raw_dict()], llm=flaky, cfg={})
+    assert len(calls) == 2
+    assert not res.error

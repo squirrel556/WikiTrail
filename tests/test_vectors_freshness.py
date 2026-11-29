@@ -94,3 +94,15 @@ def test_empty_db_does_not_write(tmp_path, captured):
     vp = db.with_name("entity_vectors.npz")
     assert vectors.ensure_fresh(db, vp) is False
     assert not vp.exists()
+
+def test_summary_replaces_definition_in_encoding(tmp_path, captured):
+    """W20 批 4：综述就是定义句，编码用 summary；没有综述的页才退回 definition。"""
+    db = make_db(tmp_path, [
+        ("RAG", "旧口径定义：检索增强生成", "先检索资料再生成的问答技术"),
+        ("序列", "按顺序排列的一列数", ""),
+    ])
+    vectors.ensure_fresh(db, db.with_name("entity_vectors.npz"))
+    joined = " ".join(captured)
+    assert "先检索资料再生成的问答技术" in joined
+    assert "旧口径定义" not in joined          # 有综述就不再拼 definition（同义重复会稀释信号）
+    assert "按顺序排列的一列数" in joined        # 缺综述的页退回 definition
