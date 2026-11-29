@@ -1541,6 +1541,44 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 **已知边界**：①降级作答在 q1∈[0.05, 0.5) 之间会作答，若模型自信错答会拉低准确率（B08 语义题 q1=0.0186 被守卫挡回，属可接受损失）；②`DEGRADED_ANSWER_FLOOR` 是经验挡位，正式标定归 T19；③canonical 防漂移对存量库无回溯效果，需在有预算时定向重建。
 
 ---
+## W17 · canonical 定向重建 + v5 对照（✅ 已完成 2026-11-29，V2 整改第 17 票）
+
+> 票源：用户手书任务书 W17（把 W15 重建时被改成通名的正名改回，修复 A01/B01/B05/B06/E01 五题 recall_hit，定向修复不是全量重建）。前置：W16 埋的漂移钩子从未跑过（W15 重建早于钩子），`work_dir/canonical_drift.json` 全仓不存在，第 1 步的清单需自己算。
+
+**第 1 步 漂移清单（自算）**：`B._snapshot_page_keys(data/eval_backup_index.db)`（W15 前 223 页快照）对比 `data/refined_groups.json`（287 组）→ renamed 16 / unknown 15 / 未变 192。取「新名更短 或 旧中文→新纯 ASCII」得 6 个待修：模型←大语言模型、智能体←Agent、Ai←人工智能、plugin←插件、xlsx←Excel、幂指←幂指函数。unknown 15 个（序列/优势/指令/子层/多任务/标注者/对数/recurrence/Dot/索引/Issue/Diabetes/Stress/Process/huashu）属「旧页彻底消失」，不在改名范围。
+
+**第 2 步 判据改写（本票最重要的一处）**：`aggregate.collect(21 篇)` 的词频实测——模型 146 / 大模型 27 / LLM 22 / 大语言模型 3；Agent 173 / agent 99 / 智能体 22；AI 276 / 人工智能 8 / Ai 2；插件 15 / plugin 2；幂指 4 / 幂指函数 3。**W16 的「canonical 照抄出现次数最多的原词」规则天然产出通名**（通名次数多是因为被当成更大范畴在用），与 v2 人工库正名和 gold 全线冲突。故 `kb_ingest/refine.py` SYSTEM_PROMPT 的 canonical 行改为「选本组里指称最具体、最能一眼认出是哪个东西的原词，而不是出现次数最多的词：「大语言模型」不要写成「模型」，「智能体」不要写成「Agent」，「幂指函数」不要写成「幂指」；同义写法全部放进 aliases」。定向重跑（1 批 22 词）：**in 5384 / out 2730 token ≈ 0.01 元**，产出符合预期（大模型/智能体/人工智能/插件/Excel/幂指函数）。`_validate_groups` 的「canonical 必在本批输入词内」硬规则保留。
+
+**第 3 步 改名 + 定向重建**：RENAME = {模型→大语言模型, Agent→智能体, Ai→人工智能, plugin→插件, xlsx→Excel, 幂指→幂指函数}（模型 取「大语言模型」而非 refine 给的「大模型」：v2 人工库正名与 A01/A02 的 gold 都是大语言模型）。做法=改 `refined_groups.json` 的 canonical（旧名并入 aliases）+ 全库 links 改名去重 + `fill_group_sources` + `page_contents.json` 同步（canonical 与 link_notes.target）→ `render` → 删 6 个旧页文件 → `build_index` → `vectors.ensure_fresh`。前提备份 `data/w17b_084225/`（groups/contents/index.db/npz）。核对：287 页 / 双链 1742 / 孤立 0 / 旧名残留 0；alias_index 六条旧名全部指向新页；summary 保留（大语言模型 135 字、智能体…；Excel 与 幂指函数 0 字=单来源页按 `MIN_SOURCES_FOR_SUMMARY=2` 设计无综述）；topology 不变（287 / 0.4321 / 307）；**向量 npz 由 digest 机制自动重编**（digest 43923584a20c2049→7819c1e20ed6df58，1,179,542B，抽样编码文本已含综述）——W15 的 `ensure_fresh` 在内容变化时确实触发；原始笔记 SHA-256 21/21 一致。
+
+**第 4 步 验收（36 题 v5，`data/eval_report_v5_drift_fixed.json`）**：
+
+| 指标 | v4 | v5 | 说明 |
+|---|---|---|---|
+| citation_accuracy | 0.5880 | **0.6713** | 有增量（幅度超出预期） |
+| decision_hit | 0.6389 | **0.7222** | |
+| citation_self_consistent | 0.7222 | **0.8056** | |
+| invalid_citation_rate | 0.0 | **0.0** | 保持 |
+| recall@24 | 0.7857 | **0.8929** | 5 题里 2 题转 True |
+| start_page_hit_rate | 0.75 | **0.8571** | 达标 ≥0.85 ✓ |
+| convergence_rate | 0.50 | **0.5278** | 目标 0.62 ✗（T19 未做，如实注明） |
+| pages_read | 45 | 43 | detour 0.9750→0.9744 |
+| 决策 input token | 28943 | 28730 | |
+| 作答 input token | 56765 | **64887（+14%）** | 证据变大是预期成本 |
+| elapsed_ms/题 | 3361 | 3825 | |
+
+- 翻转：A01/A02 三绿（recall True、start 命中「大语言模型」、cit 0→1.0）；B01 recall False→True、cit 0→1.0（但 start 仍是 workflow/Skill，智能体页只作证据被读到）；A06 cit 0.5→1.0；C01 0.667→1.0；B08 cit 0→0.5；回归两题 A04 1.0→0.667、A09 1.0→0.5（各多引一条弱证据，属噪声级）。
+- 分类型：alias 12 题 recall 1.0 / decision 1.0 / cit 0.8889；semantic 8 题 0.75 / 0.875 / 0.8125；multi_entity 4 题 1.0 / 1.0 / 1.0；short_word 4 题 0.75 / 0.75 / 0.75；not_in_kb 8 题全部拒答（6 题空答 + D06/D08 明确写「知识库未找到足够依据」）。
+
+**pages_per_hop A/B（10 题漂移子集）**：pph=1 vs 2 → citation_accuracy **0.75 vs 0.75（无损）**、recall/decision/self_consistent/invalid 全同、read_total **8 vs 14（−43%）**、answer_tokens **20274 vs 23279（−12.9%）**。差异只在于多读一页，citation 无一条变化。pph=1 可作默认候选（小样本，与 T19 阈值一并标定）。
+
+**仍 False 的 3 题诊断（与 canonical 无关，转入后续票）**：B05 的「微调」页 `links=[]` 且无人链入（「训练」只链大语言模型）→ 永不进候选池；B06 的「多智能体」页同样 `links=[]`，而 CrewAI↔Plan 自闭环 → 证据为空停步；E01 的「序列」页在 W15 精筛就被判掉（freq=42 仍被弃），pages 与 alias_index 都无。三者同指一处：**孤立页（links 空）只能靠路 B 综述向量进池，而 36 题里路 B 命中率很低**，另加 序列 页需单独复活。
+
+**测试**：新增 `tests/test_refine.py::test_system_prompt_prefers_specific_canonical`（锁住「指称最具体」判据与正反例，防止以后顺手改回按次数选）→ 全仓 **484 passed**。
+
+**已知边界**：①判据改写只对增量精筛生效，存量库靠本票的定向改名收敛；②路 B（综述向量）在生产库上仍未承接孤立页，属下一票；③convergence 未达 0.62 依旧是 T19 阈值标定问题，本票不动阈值。
+
+---
 ## 建议节奏
 | 阶段 | Tickets | 产出 |
 |---|---|---|

@@ -14,6 +14,7 @@ import json
 import pytest
 
 from kb_ingest.refine import (
+    SYSTEM_PROMPT,
     _coerce_group,
     _fix_links,
     _literal_union,
@@ -300,3 +301,13 @@ def test_validate_allows_in_batch_low_frequency_canonical():
     ]}, ensure_ascii=False)
     out = _validate_groups(payload, ["大语言模型", "LLM"])
     assert out[0].canonical == "大语言模型"
+
+def test_system_prompt_prefers_specific_canonical():
+    """W17：canonical 的判据是「指称最具体」，不是「出现次数最多」。
+
+    实测（2026-11-29 定向重跑）：模型 出现 146 次 / 大语言模型 3 次，按次数选页名会把
+    页名改成通名，v3 起 36 题评测里 A01/A02/B01 的 gold 全线对不上。规则里必须写死
+    正例反例，否则以后任何一次顺手改写提示词都可能悄悄退回按次数选。
+    """
+    assert "指称最具体" in SYSTEM_PROMPT
+    assert "「大语言模型」不要写成「模型」" in SYSTEM_PROMPT
