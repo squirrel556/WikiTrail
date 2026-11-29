@@ -80,7 +80,7 @@ def summary_dict(n=1, text=SUMMARY):
     }
 
 
-def raw_dict(n=2):
+def raw_dict(n=1):
     return {
         "n": n,
         "text": "RAG 是检索增强生成。先查资料再回答。",
@@ -112,10 +112,10 @@ def test_summary_is_first_evidence(tmp_path):
     assert out[0]["source"] == "wiki-summary"
     assert out[0]["text"] == SUMMARY
     assert out[0]["title"] == "RAG"
-    assert out[0]["n"] == 1                    # 综述在前、统一编号
+    assert out[0]["n"] == 0                    # W16：综述不占编号
     assert out[1]["source"] == "raw_note"
     assert out[1]["rel_path"] == "notes/a.md"
-    assert out[1]["n"] == 2
+    assert out[1]["n"] == 1                    # 原文块从 1 起连续
 
 
 def test_summary_dedup_by_canonical(tmp_path):
@@ -143,13 +143,29 @@ def test_prompt_marks_summary_as_uncitable():
     ev = build_evidence([summary_dict(), raw_dict()])
     messages = build_prompt("RAG是什么", ev)
     user = messages[1]["content"]
-    assert "综述" in user and "不可引用" in user   # 头部动态文案
-    assert "（综述：AI 归纳，仅定位参考）" in user  # 综述条目渲染标记
-    assert "必须引用原文块编号" in user            # 尾部红线句
+    assert "不可引用" in user                       # 头部动态文案
+    assert "【综述·不可引用】《RAG》" in user        # W16：综述段没有 [n] 前缀
+    assert "[1] 《RAG》" not in user
+    assert "综述无编号" in user                      # 尾部红线句
 
 
-def test_citing_summary_is_invalid(tmp_path):
-    """引用综述编号 [1]：文本与 used_evidence 两侧都判无效。"""
+def test_citing_zero_number_is_invalid(tmp_path):
+    """W16：综述没有编号；模型硬写 [0]（综述占位）也不算有效引用。"""
+    action = {
+        "action": "answer",
+        "answer": "RAG 是检索增强生成。[0]",
+        "used_evidence": [0],
+        "insufficient": False,
+    }
+    result = answer("RAG是什么", [summary_dict(), raw_dict()],
+                    llm=lambda m, c: action, cfg={})
+    assert result.invalid_citation == [0]
+    assert result.invalid_field == [0]
+    assert result.citations == []               # citations 只认原文块
+    assert result.no_valid_citation is True
+
+
+def test_citing_raw_block_is_valid():
     action = {
         "action": "answer",
         "answer": "RAG 是检索增强生成。[1]",
@@ -158,23 +174,8 @@ def test_citing_summary_is_invalid(tmp_path):
     }
     result = answer("RAG是什么", [summary_dict(), raw_dict()],
                     llm=lambda m, c: action, cfg={})
-    assert result.invalid_citation == [1]       # 文本里的 [1] 是综述编号
-    assert result.invalid_field == [1]          # used_evidence 里的 [1] 同样无效
-    assert result.citations == []               # citations 只认原文块
-    assert result.no_valid_citation is True
-
-
-def test_citing_raw_block_is_valid():
-    action = {
-        "action": "answer",
-        "answer": "RAG 是检索增强生成。[2]",
-        "used_evidence": [2],
-        "insufficient": False,
-    }
-    result = answer("RAG是什么", [summary_dict(), raw_dict()],
-                    llm=lambda m, c: action, cfg={})
     assert result.invalid_citation == []
-    assert result.used_evidence == [2]
+    assert result.used_evidence == [1]
     assert len(result.citations) == 1
     assert result.citations[0]["rel_path"] == "notes/a.md"   # 可反查原文
 
@@ -183,7 +184,13 @@ def test_prompt_order_summary_first_then_raw():
     ev = build_evidence([summary_dict(), raw_dict()])
     messages = build_prompt("RAG是什么", ev)
     user = messages[1]["content"]
-    assert user.index("[1] 《RAG》") < user.index("[2] 《a》")   # 综述首条
+    assert user.index("【综述·不可引用】《RAG》") < user.index("[1] 《a》")  # 综述首段在前
+
+
+def test_raw_blocks_number_contiguously_after_summary():
+    """综述不占编号，原文块从 1 连续，[n] 与证据列表严格一一对应。"""
+    ev = build_evidence([summary_dict(), raw_dict(), raw_dict()])
+    assert [e.n for e in ev] == [0, 1, 2]
 
 
 def test_only_summary_skips_llm():

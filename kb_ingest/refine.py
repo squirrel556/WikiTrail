@@ -73,8 +73,10 @@ MAX_RETRIES = 3
 # 单批输出上限。
 # 3000 不够：一批 20 个词如果大部分都要建页，每条带定义+别名+链接，
 # 输出会超过 3000 被截断，JSON 缺逗号直接解析失败（实测撞到过）。
-# 6000 覆盖最坏情况，且不会因为"上限太高"多花 token——模型该输出多少还是多少。
-MAX_OUTPUT_TOKENS = 6000
+# 不过"上限太高"不会多花 token——模型该输出多少还是多少，所以往上加是免费保险。
+# W15 实测（qtstiai HZTELE/Deepseek-v4.1-flash 推理模型）：推理 token 也算在输出里，
+# 上下文密的批（20 词 × 2 条长上下文）用 6000 会被推理吃光 → content="" → JSONDecodeError。
+MAX_OUTPUT_TOKENS = 16000
 
 # 全局归并的输出上限。给到 8000 是因为实测发现：即使只输出编号，
 # 模型生成到一半就用掉 4000 token（内容只有两百来字），随后被截断、content 返回空串。
@@ -124,18 +126,18 @@ SYSTEM_PROMPT = """你是知识库编辑。用户会给你一批从笔记里抽�
 {"groups":[
  {"canonical":"大模型","aliases":["大语言模型","LLM"],"type":"concept","definition":"参数规模巨大、经海量语料训练的语言模型。","links":["RAG"],"confidence":0.9},
  {"canonical":"RAG","aliases":[],"type":"concept","definition":"先检索资料再生成回答的技术。","links":[],"confidence":0.85}
-]}
+],"rejected":["系统","工具"]}
 
 字段规则：
-- canonical：这一组的主写法，会成为页面标题（从输入词里选，不要自己造词）
+- canonical：这一组的主写法，会成为页面标题。必须直接照抄本组输入词里出现次数最多的那个原词；不得改写成更通用、更短或更常见的同义词（输入里写「大语言模型」就不要写成「模型」），同义写法全部放进 aliases
 - aliases：同一组的其他写法（输入里出现过的词，或公认的同义写法）
 - type：只能是 "concept"（概念/方法）或 "entity"（产品/公司/系统）
 - definition：一句话说清是什么，不超过 60 字
 - links：从**本次输入的词**里挑真正相关的，没有就给空数组
 - confidence：0~1
 
-输入里的每个词都必须出现在某一组中（作为 canonical 或 aliases），一个都不能漏。
-不想建页的词直接不放进任何组。"""
+输入里的每个词都必须出现一次，一个都不能漏：要建页的进 groups（canonical 或 aliases），
+不建页的词原样抄进 rejected 数组。rejected 里只放本次输入的原词，不要解释、不要改写。"""
 
 # ============== 提示词（阶段二：全局归并）==============
 # 只送词名，不送上下文——这一步只判"谁和谁是一组"，不需要重读上下文。
@@ -191,7 +193,7 @@ def _validate_groups(content: str, expected: list[str]) -> list[RefinedGroup]:
     参数 content：模型返回的 JSON 字符串；
     参数 expected：本批送进去的词，用于检查漏项与重复；
     返回：校验通过的组。
-    抛 ValueError：内容为空 / 不是 JSON / 缺 groups / 字段不合规 / 漏词 / 重复词。
+    抛 ValueError：内容为空 / 不是 JSON / 缺 groups / rejected 形状不对 / 字段不合规 / 漏词 / 重复词。
     错误信息会被原样拼进重试提示词，所以必须写成模型看得懂的话。
     """
     if not content.strip():
@@ -213,10 +215,28 @@ def _validate_groups(content: str, expected: list[str]) -> list[RefinedGroup]:
             got = raw.get("canonical") if isinstance(raw, dict) else raw
             raise ValueError(f"组 {got!r} 的字段不合规：{first['msg']}（字段 {first['loc']}）") from exc
 
+    # W16 修复 3（canonical 防漂移）：canonical 会变成页面标题与检索键。
+    # 实测模型爱把它改写成更通用的通名（大语言模型→模型、MCP→协议），页名一旦
+    # 偏离笔记用词，起始页粗筛与 gold 对照就全线错位。这里硬拦：必须是本批输入词。
+    expected_set = {str(w).strip() for w in expected}
+    for group in groups:
+        if group.canonical not in expected_set:
+            raise ValueError(
+                f"canonical 必须是本批输入词里的原词，「{group.canonical}」不在输入词中"
+                "（不要改写成更通用/更短的同义词，同义写法放进 aliases）")
+
+    # rejected：模型判定不建页的词，必须原样抄回来。
+    # 为什么要求它抄回来而不是允许直接省略：省略和「模型截断/偷懒」在输出上无法区分，
+    # 223 页的库少 10 页没人看得出来；抄回来之后漏词才是可检出的异常。
+    rejected_raw = payload.get("rejected", [])
+    if not isinstance(rejected_raw, list):
+        raise ValueError('rejected 必须是字符串数组（不建页的词原样抄进去）')
+    rejected = {str(w).strip() for w in rejected_raw if str(w).strip()}
+
     covered = [w for g in groups for w in [g.canonical, *g.aliases]]
-    missing = set(expected) - set(covered)
+    missing = set(expected) - set(covered) - rejected
     if missing:
-        raise ValueError(f"漏了这些词：{'、'.join(sorted(missing))}")
+        raise ValueError(f"漏了这些词（既没进 groups 也没进 rejected）：{'、'.join(sorted(missing))}")
     duplicated = {w for w in covered if covered.count(w) > 1}
     if duplicated:
         raise ValueError(f"这些词被放进了多个组或重复出现：{'、'.join(sorted(duplicated))}")

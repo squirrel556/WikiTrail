@@ -250,8 +250,10 @@ def retrieve(
     r2 = []
     if use_vector:
         vp = Path(vector_path) if vector_path else Path(db_path).with_name("entity_vectors.npz")
-        if not vp.exists() and auto_build_vectors:
-            vectors.build(db_path, vp)
+        # W15：不能只判「文件在不在」——综述重写后页数不变，npz 会一直是旧编码，
+        # 路 B 拿旧向量对新问题还看不出问题。ensure_fresh 比对内容指纹，变了才重建。
+        if auto_build_vectors:
+            vectors.ensure_fresh(db_path, vp)
         if vp.exists():
             names, matrix = vectors.load(vp)
             if loose:

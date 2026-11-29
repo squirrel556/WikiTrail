@@ -154,8 +154,10 @@ def test_unselected_page_visible_in_next_hop(tmp_path):
 
 def test_stale_page_evicted_after_three_misses(tmp_path):
     """连续 3 跳未被选中的页移出池：第 4 跳候选为空（q3 省略）。"""
-    # 图：RAG 出链 [注意力机制, 向量检索, 无关页01]；每跳都读"无关页链"上的下一页，
-    # 向量检索连续 3 跳未选中 → missed 3 → 移出池（注意力机制同样被移出）。
+    # 图：RAG 出链 [无关页01, 无关页02, 向量检索]；W16 起第 1 跳由程序按相关度
+    # 直读头两页（无关页01/02），因此池里只留 向量检索 与两页各自的出链。
+    # 之后每跳都选「无关页链」上的下一页，向量检索连续 3 跳未选中 → missed 3
+    # → 第 3 跳末移出池 → 第 4 跳候选为空。
     db = tmp_path / "evict.db"
     conn = sqlite3.connect(str(db))
     conn.row_factory = sqlite3.Row
@@ -166,12 +168,12 @@ def test_stale_page_evicted_after_three_misses(tmp_path):
     )
     pages = [
         ("RAG", "概念/RAG.md", "concept", "[]", "检索增强生成",
-         '["注意力机制", "向量检索", "无关页01"]', "[]"),
-        ("注意力机制", "概念/注意力机制.md", "concept", "[]", "对序列加权聚合", "[]", "[]"),
+         '["无关页01", "无关页02", "向量检索"]', "[]"),
         ("向量检索", "概念/向量检索.md", "concept", "[]", "把文本变成向量找近邻", "[]", "[]"),
-        ("无关页01", "概念/无关01.md", "concept", "[]", "美食", '["无关页02"]', "[]"),
-        ("无关页02", "概念/无关02.md", "concept", "[]", "旅游", '["无关页03"]', "[]"),
+        ("无关页01", "概念/无关01.md", "concept", "[]", "美食", '["无关页03"]', "[]"),
+        ("无关页02", "概念/无关02.md", "concept", "[]", "旅游", '["无关页04"]', "[]"),
         ("无关页03", "概念/无关03.md", "concept", "[]", "菜谱", "[]", "[]"),
+        ("无关页04", "概念/无关04.md", "concept", "[]", "地图", "[]", "[]"),
     ]
     conn.executemany("INSERT INTO pages VALUES (?,?,?,?,?,?,?)", pages)
     conn.commit()
@@ -180,17 +182,16 @@ def test_stale_page_evicted_after_three_misses(tmp_path):
         {"answers": {"start_pages": {"choices": ["p0"],
                                 "probabilities": {"p0": 0.95}}},
          "usage": {"input_tokens": 10, "output_tokens": 5}},
-        # 第 1 跳：读无关页01（p2；注意力机制/向量检索留在池里）
-        {"answers": {"q1": {"noul": 0.2}, "q2": {"noul": 0.8},
-                     "q3": {"choices": ["p2"], "probabilities": {"p2": 0.8}}},
+        # 第 1 跳：程序直读无关页01/02（不发 q3）；向量检索留在池里 missed=1
+        {"answers": {"q1": {"noul": 0.2}, "q2": {"noul": 0.8}},
          "usage": {"input_tokens": 20, "output_tokens": 8}},
-        # 第 2 跳：读无关页02
+        # 第 2 跳：读无关页03（用 canonical 选，不依赖池内排序）
         {"answers": {"q1": {"noul": 0.2}, "q2": {"noul": 0.8},
-                     "q3": {"choices": ["p0"], "probabilities": {"p0": 0.8}}},
+                     "q3": {"choices": ["无关页03"], "probabilities": {"p0": 0.8}}},
          "usage": {"input_tokens": 20, "output_tokens": 8}},
-        # 第 3 跳：读无关页03（此后向量检索 missed=3，移出池）
+        # 第 3 跳：读无关页04（此后向量检索 missed=3，移出池）
         {"answers": {"q1": {"noul": 0.2}, "q2": {"noul": 0.8},
-                     "q3": {"choices": ["p0"], "probabilities": {"p0": 0.8}}},
+                     "q3": {"choices": ["无关页04"], "probabilities": {"p0": 0.8}}},
          "usage": {"input_tokens": 20, "output_tokens": 8}},
         # 第 4 跳：池已空 → q3 省略；q1 判证据足够，停步
         {"answers": {"q1": {"noul": 0.9}, "q2": {"noul": 0.1}},
@@ -201,8 +202,9 @@ def test_stale_page_evicted_after_three_misses(tmp_path):
     assert "向量检索" not in state.visited      # 从未被读
     assert state.stop_reason == "证据足够"      # 第 4 跳 q1 高概率停步
     assert not state.degraded
-    # 前三跳候选里向量检索都还在（确实连续未选，而非没入池）
-    for call in provider.calls[1:4]:
+    # 第 1 跳不发 q3（W16 程序直读）；第 2、3 跳候选里向量检索都还在
+    assert "q3" not in provider.calls[1]["questions"]
+    for call in provider.calls[2:4]:
         assert "向量检索" in "".join(call["questions"]["q3"]["criteria"].values())
     # 第 4 跳：池被清空 → 候选为空 → q3 被省略
     assert "q3" not in provider.calls[4]["questions"]

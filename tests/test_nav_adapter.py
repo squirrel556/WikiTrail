@@ -293,6 +293,70 @@ def test_run_navigator_end_to_end(tmp_path, monkeypatch):
     assert resp["completeness"] == "完整"
 
 
+def test_run_navigator_answers_when_degraded_but_has_evidence(tmp_path, monkeypatch):
+    """W16 修复 2b：判了降级但已读到页时仍作答，不再整题丢证据。
+
+    实测 A06/A07/A11/C01/C02/C04 都是起始页选对、页也读了，却因 q1 低于作答阈值
+    被判降级，随后 evidence 被清空、作答被跳过——白读一遍还答不出。
+    """
+    db_path = make_wiki_db(tmp_path)
+    vault = _make_vault(tmp_path)
+    state, provider = scripted_state(db_path)
+    state.degraded = True          # 模拟「多跳后证据仍不足」
+    monkeypatch.setattr(nav_adapter, "navigate", lambda *a, **k: state)
+
+    def fake_llm(messages, cfg):
+        return {"action": "answer", "answer": "智能体是能自主规划并执行任务的系统。[1]",
+                "insufficient": False, "used_evidence": [1]}
+
+    _, resp = run_navigator("智能体是什么", provider=provider, db_path=db_path,
+                            vault_root=vault, llm=fake_llm, cfg={})
+    assert resp["answer"] is not None                 # 仍然作答
+    assert resp["evidence"]                           # 证据不再被清空
+    assert resp["trace"][-1]["stage"] == "降级但有证据"
+    assert resp["directory"]["fallback_reason"] == "导航未收敛但已有证据，按已读页作答"
+
+
+def test_run_navigator_degraded_without_evidence_still_empty(tmp_path, monkeypatch):
+    """降级且一条证据都没有时行为不变：answer=None、走 RAG 回退。"""
+    db_path = make_wiki_db(tmp_path)
+    state, provider = scripted_state(db_path)
+    state.degraded = True
+    state.evidence = []
+    state.visited = {}
+    monkeypatch.setattr(nav_adapter, "navigate", lambda *a, **k: state)
+
+    def boom(messages, cfg):          # 不该被调用
+        raise AssertionError("没有证据时不得调用作答模型")
+
+    _, resp = run_navigator("智能体是什么", provider=provider, db_path=db_path,
+                            llm=boom, cfg={})
+    assert resp["answer"] is None
+    assert resp["evidence"] == []
+
+
+def test_run_navigator_degrades_when_model_says_evidence_irrelevant(tmp_path, monkeypatch):
+    """降级 + 已读页，但 q1 低于挡位（模型认为证据无关）→ 照旧拒答。
+
+    36 题实测：库外题 q1 一致落在 0.02 以下（D01 0.0189 / D02 0.0173 / D08 0.0089），
+    这条挡位就是给它们留的——不加它，库外题会被硬答（correct_refusal 1.0→0.625）。
+    """
+    db_path = make_wiki_db(tmp_path)
+    vault = _make_vault(tmp_path)
+    state, provider = scripted_state(db_path)
+    state.degraded = True
+    state.hops[-1].decision["q1"] = {"probability": 0.01}
+    monkeypatch.setattr(nav_adapter, "navigate", lambda *a, **k: state)
+
+    def boom(messages, cfg):
+        raise AssertionError("q1 低于挡位时不该作答")
+
+    _, resp = run_navigator("智能体是什么", provider=provider, db_path=db_path,
+                            vault_root=vault, llm=boom, cfg={})
+    assert resp["answer"] is None
+    assert resp["evidence"] == []
+
+
 # ---------- kb_web 引擎分支（flask test client，全部打桩） ----------
 
 class _StubNavState:

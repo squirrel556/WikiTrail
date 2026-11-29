@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 
 import numpy as np
@@ -70,19 +71,18 @@ def _is_searchable(query: str) -> bool:
     return any(len(w) >= MIN_ASCII_LEN for w in _ASCII_WORD_RE.findall(q))
 
 
-def build(db_path, out_path) -> dict:
-    """为索引表里每个页面算一个向量，存成 .npz。
+def _page_texts(db_path) -> tuple[list, list, str]:
+    """从索引表读出每页要编码的文本，返回 (名字列表, 文本列表, 摘要指纹)。
 
-    参数 db_path：索引库（pages 表提供正名与别名）；
-    参数 out_path：向量文件路径（和索引库放一起，都在笔记库外）；
-    返回：{"entities": N, "dim": D}。
+    为什么单独抽出来（W15）：增量判断要用「同一套文本算出来的指纹」比对，
+    如果判断逻辑自己再拼一遍文本，两处拼法一旦分叉，指纹就永远对不上、
+    每次构建都误判成「变了」——所以编码与判定必须共用这一个函数。
 
-    为什么把正名和别名拼成一句再向量化：
-      只算正名的话，「LLM」这个词根本不在向量里；拼上别名后，
-      查询「LLM」和这条向量的相似度才高得起来。
+    指纹只覆盖文本内容，不含库路径与时间：笔记和综述没变，指纹就不变。
     """
+    import json
+
     from kb_ingest.index_table import connect
-    from kb_vector import embed_texts
 
     conn = connect(db_path)
     try:
@@ -93,9 +93,7 @@ def build(db_path, out_path) -> dict:
     finally:
         conn.close()
     if not rows:
-        return {"entities": 0, "dim": 0}
-
-    import json
+        return [], [], ""
 
     names = [r["canonical"] for r in rows]
     texts = []
@@ -110,10 +108,88 @@ def build(db_path, out_path) -> dict:
         #   summary 为空（旧库 / W4 之前建的页）时 filter(None) 自然跳过，退化为原编码，不特判。
         summary = r["summary"] if "summary" in r.keys() else ""
         texts.append(" ".join(filter(None, [r["canonical"], *aliases, r["definition"], (summary or "")[:200]])))
+    return names, texts, _digest_of(texts)
+
+
+def _digest_of(texts: list) -> str:
+    """把编码文本折成一个短指纹（sha256 前 16 位）。"""
+    h = hashlib.sha256("\n".join(texts).encode("utf-8"))
+    return h.hexdigest()[:16]
+
+
+def build(db_path, out_path) -> dict:
+    """为索引表里每个页面算一个向量，存成 .npz。
+
+    参数 db_path：索引库（pages 表提供正名与别名）；
+    参数 out_path：向量文件路径（和索引库放一起，都在笔记库外）；
+    返回：{"entities": N, "dim": D}。
+
+    为什么把正名和别名拼成一句再向量化：
+      只算正名的话，「LLM」这个词根本不在向量里；拼上别名后，
+      查询「LLM」和这条向量的相似度才高得起来。
+
+    W15：除了 names/matrix，还写一条 digest（编码文本指纹）。
+      没有它的时候，「页数没变就不重建」的增量判断只看文件在不在，
+      综述重写了、npz 却还是旧编码——路 B（综述语义匹配）拿旧向量比新问题，
+      静默失准且看不出来。有了 digest，增量判断可以只认内容。
+    """
+    from kb_vector import embed_texts
+
+    names, texts, digest = _page_texts(db_path)
+    if not names:
+        return {"entities": 0, "dim": 0}
 
     matrix = np.asarray(embed_texts(texts), dtype=np.float32)
-    np.savez(out_path, names=np.array(names, dtype=object), matrix=matrix, allow_pickle=True)
+    np.savez(
+        out_path,
+        names=np.array(names, dtype=object),
+        matrix=matrix,
+        digest=np.array(digest),
+        allow_pickle=True,
+    )
     return {"entities": len(names), "dim": int(matrix.shape[1])}
+
+
+def current_digest(db_path) -> str:
+    """算索引库「此刻应该对应的向量指纹」：只读库、不写盘、不调用模型。"""
+    return _page_texts(db_path)[2]
+
+
+def stored_digest(path) -> str:
+    """读 npz 里记下的指纹；老文件（W15 之前）没有这条 → 返回空串，视为过期。"""
+    try:
+        data = np.load(path, allow_pickle=True)
+        if "digest" not in data:
+            return ""
+        value = data["digest"]
+        if getattr(value, "shape", None) == ():
+            return str(value.item())
+        return str(value)
+    except (OSError, KeyError, ValueError):
+        return ""
+
+
+def ensure_fresh(db_path, out_path=None) -> bool:
+    """保证向量文件与索引库内容一致，返回是否真的重建过。
+
+    参数 db_path：索引库；参数 out_path：向量文件，默认与索引库同目录的 entity_vectors.npz。
+
+    这个函数就是「页数没变就跳过重建」那个 bug 的修法（W15）：
+      旧判断只看 vp.exists()——文件在就永不重建。综述重写后页数不变，
+      npz 仍是老编码，路 B 拿旧向量对新问题，失准且无声。
+      现在改成比对 digest（编码文本指纹）：内容没变才跳过，变了就重建。
+      代价是每次调用读一遍 pages 表算指纹（223 行，毫秒级），不调用模型。
+    """
+    from pathlib import Path
+
+    p = Path(out_path) if out_path else Path(db_path).with_name("entity_vectors.npz")
+    want = current_digest(db_path)
+    if not want:
+        return False
+    if p.exists() and stored_digest(p) == want:
+        return False
+    result = build(db_path, p)
+    return bool(result.get("entities"))
 
 
 def load(path):

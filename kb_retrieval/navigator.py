@@ -226,7 +226,9 @@ def navigate(
                 cur_hop=round_no,
                 query=query,
             )
-            questions = _build_questions(candidates)
+            # W16 修复 2：第 1 跳不选页（程序直读），第 2 跳起恢复 q3
+            first_hop = round_no == 1
+            questions = _build_questions(candidates, with_choices=not first_hop)
             state = _assemble_state(query, visited_summaries, last_judgment)
             edges = {"q3": ["q1", "q2"]}
 
@@ -252,7 +254,10 @@ def navigate(
             last_q1_prob = p_answer
 
             budget_left = max(0, min(max_pages - len(visited), pages_per_hop))
-            legal, rejected = _validate_choices(q3, candidates, visited, budget_left)
+            if first_hop:
+                legal, rejected = _first_hop_choices(candidates, visited, budget_left)
+            else:
+                legal, rejected = _validate_choices(q3, candidates, visited, budget_left)
             _age_pool_candidates(candidate_pool, legal)
 
             selected_pages = [c["page"] for c in legal]
@@ -267,6 +272,9 @@ def navigate(
                         candidate_pool[target] = {"via": item["canonical"], "hop": round_no, "missed": 0}
 
             decision = dict(answers)
+            if first_hop:
+                # 供 trace/rounds 标注：这一跳的页不是模型选的
+                decision["_program"] = "第 1 跳：程序直读候选头名（不发 q3）"
             if rejected:
                 decision["_rejected"] = rejected
             hops.append(
@@ -471,7 +479,7 @@ def _assemble_state(
     }
 
 
-def _build_questions(candidates: list[dict]) -> dict:
+def _build_questions(candidates: list[dict], *, with_choices: bool = True) -> dict:
     """
     构造 DAG 三问。
 
@@ -481,8 +489,12 @@ def _build_questions(candidates: list[dict]) -> dict:
     候选为空时省略 q3：MULTI_CHOICE 的 criteria 为空字典时 provider 的
     check_request 拦不住（只查“是不是 dict”），发出去模型也没得选，
     不如不发——上层循环会在“无合法候选页”停步。
+
+    W16 修复 2：with_choices=False 用于第 1 跳。第 1 跳的选页由程序按候选池
+    相关度直接决定（见 _first_hop_choices），不发 q3 既省 token，也避免
+    「模型把起始页出链整体拒掉、直接把题判成证据不足」的 A06 型误判。
     """
-    if not candidates:
+    if not candidates or not with_choices:
         return {
             "q1": {
                 "type": NOUL,
@@ -544,6 +556,30 @@ def _build_questions(candidates: list[dict]) -> dict:
             },
         },
     }
+
+
+def _first_hop_choices(
+    candidates: list[dict],
+    visited: dict,
+    budget_left: int,
+) -> tuple[list[dict], list[dict]]:
+    """W16 修复 2：第 1 跳的程序选页——按候选池相关度顺序取未访问页。
+
+    为什么第 1 跳不问模型：候选池此时只有起始页的出链，模型只看到几句定义，
+    实测会整体给低分（A06：q1=0.33、q2=0.06）而停步，起始页读到的证据白读。
+    候选顺序已由 _collect_candidates 按 _pool_score 排好（W14），程序取头名即可。
+    第二个返回值与 _validate_choices 同形（本路径没有模型选择，故无拒绝项）。
+    """
+    legal: list[dict] = []
+    rejected: list[dict] = []
+    for candidate in candidates:
+        canonical = candidate.get("canonical")
+        if not canonical or canonical in visited:
+            continue
+        if len(legal) >= max(0, budget_left):
+            break
+        legal.append(candidate)
+    return legal, rejected
 
 
 def _validate_choices(

@@ -284,3 +284,48 @@ def test_digest_body_only_page(tmp_path):
     hop_state = provider.calls[1]["state"]
     read = {p["canonical"]: p["summary"] for p in hop_state["read_pages"]}
     assert read["RAG"] == "把检索和生成拼起来：先查资料再回答，能缓解幻觉、可溯源。"
+
+# ---------- W16 修复 2：第 1 跳程序直读（不发 q3） ----------
+
+def test_first_hop_reads_pool_head_without_q3(tmp_path):
+    """第 1 跳只问 q1/q2，选页由程序按候选池相关度取头名。"""
+    provider = FakeProvider([
+        {"answers": {"start_pages": {"choices": ["p0"]}}, "usage": {}},
+        {"answers": {"q1": {"probability": 0.9}, "q2": {"probability": 0.5}},
+         "usage": {}},
+    ])
+    state = navigate("注意力机制是什么", provider=provider,
+                     retriever=fake_retrieve, db_path=make_db(tmp_path))
+    assert "q3" not in provider.calls[1]["questions"]
+    assert state.hops[0].read_pages == ["RAG"]
+    assert state.hops[0].decision.get("_program")   # 供 trace 标注程序直读
+    assert state.stop_reason == "证据足够"
+
+
+def test_first_hop_reads_even_when_expand_prob_low(tmp_path):
+    """A06 反例：q2=0.06 也不影响程序把起始页出链读进来。"""
+    provider = FakeProvider([
+        {"answers": {"start_pages": {"choices": ["p0"]}}, "usage": {}},
+        {"answers": {"q1": {"probability": 0.2}, "q2": {"probability": 0.06}},
+         "usage": {}},
+    ])
+    state = navigate("注意力机制是什么", provider=provider,
+                     retriever=fake_retrieve, db_path=make_db(tmp_path))
+    assert state.visited.get("RAG")
+    assert state.stop_reason == "无值得跳转页"
+    assert state.degraded is True      # 判降级规则本票不动
+
+
+def test_second_hop_uses_three_questions(tmp_path):
+    """第 2 跳起恢复 q3，且修复 2 不增加决策调用次数。"""
+    provider = FakeProvider([
+        {"answers": {"start_pages": {"choices": ["p0"]}}, "usage": {}},
+        {"answers": {"q1": {"probability": 0.2}, "q2": {"probability": 0.8}},
+         "usage": {}},
+        {"answers": {"q1": {"probability": 0.95}, "q2": {"probability": 0.1}},
+         "usage": {}},
+    ])
+    state = navigate("RAG 的原理", provider=provider,
+                     retriever=fake_retrieve, db_path=make_db(tmp_path))
+    assert "q3" in provider.calls[2]["questions"]
+    assert len(provider.calls) == 3

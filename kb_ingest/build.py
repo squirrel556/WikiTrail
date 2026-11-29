@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import sqlite3
 import sys
 import time
 from dataclasses import dataclass, field
@@ -152,6 +153,55 @@ def _load_groups(path: Path) -> dict[str, RefinedGroup]:
         return {}
     data = json.loads(path.read_text(encoding="utf-8"))
     return {g["canonical"]: RefinedGroup.model_validate(g) for g in data.get("groups", [])}
+
+
+def _snapshot_page_keys(db_path) -> dict[str, list[str]]:
+    """W16 修复 3 验收钩子：索引重建前的页名快照（canonical → aliases）。
+
+    为什么需要：build_index 每次都 DROP 重建 pages，重建之后就再也看不到旧页名，
+    没法回答「这一版到底把哪些页改名了/弄丢了」。所以在 DROP 之前留一份。
+    库不存在或读不了时返回空字典（首次建库没有对照对象，不是错误）。
+    """
+    path = Path(db_path)
+    if not path.exists():
+        return {}
+    conn = None
+    try:
+        conn = sqlite3.connect(str(path))
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute("SELECT canonical, aliases FROM pages").fetchall()
+    except sqlite3.Error:
+        return {}
+    finally:
+        if conn is not None:
+            conn.close()
+    out: dict[str, list[str]] = {}
+    for row in rows:
+        try:
+            aliases = json.loads(row["aliases"] or "[]")
+        except (TypeError, json.JSONDecodeError):
+            aliases = []
+        out[str(row["canonical"])] = [str(a) for a in aliases] if isinstance(aliases, list) else []
+    return out
+
+
+def _canonical_drift(old_keys: dict[str, list[str]], groups: dict) -> list[dict]:
+    """W16 修复 3 验收钩子：旧库页名 vs 新建 canonical 的变更表。
+
+    status 三态：
+      unchanged —— 页名没变（不进表，避免 223 行刷屏）；
+      renamed   —— 旧名出现在新组的 aliases 里：页面改名但检索仍可命中，可接受；
+      unknown   —— 旧名既不是新 canonical 也不在任何 aliases 里：纯消失，标红。
+    """
+    new_canon = {g.canonical for g in groups.values()}
+    alias_owner = {a: g.canonical for g in groups.values() for a in g.aliases}
+    rows: list[dict] = []
+    for old in old_keys:
+        if old in new_canon:
+            continue
+        new = alias_owner.get(old, "")
+        rows.append({"old": old, "new": new, "status": "renamed" if new else "unknown"})
+    return sorted(rows, key=lambda r: (r["status"], r["old"]))
 
 
 def _read_notes(src: Path) -> list[tuple[str, str]]:
@@ -350,12 +400,25 @@ def build(
     fill_group_sources(groups, notes)
     # W5：综述入库（pages.summary），navigator 读页摘要从 definition 升级为 definition+正文首段
     bodies = {c: p.summary for c, p in (contents or {}).items() if getattr(p, "summary", "")}
+    # W16 修复 3：DROP 重建前留一份旧页名快照，重建后输出 canonical 变更表
+    old_keys = _snapshot_page_keys(db_path)
     idx = build_index(groups, db_path, wiki_root=wiki_out, bodies=bodies)
     stats.index_pages = idx["pages"]
     stats.aliases = idx["aliases"]
     progress(f"      索引：{idx['pages']} 页 / {idx['aliases']} 条别名 / {idx['blocks']} 个知识页块 → {db_path}")
     if idx["missing_pages"]:
         progress(f"      ⚠ {idx['missing_pages']} 个页面文件不存在（索引与产物脱节）")
+    drift = _canonical_drift(old_keys, groups)
+    if drift:
+        renamed = [d for d in drift if d["status"] == "renamed"]
+        lost = [d for d in drift if d["status"] == "unknown"]
+        progress(f"      ⚠ canonical 变更 {len(drift)} 条（改名 {len(renamed)} / 纯消失 {len(lost)}）")
+        for row in drift[:10]:
+            progress(f"        {row['status']}: {row['old']} → {row['new'] or '（无）'}")
+        drift_file = Path(work_dir) / "canonical_drift.json"
+        drift_file.parent.mkdir(parents=True, exist_ok=True)
+        drift_file.write_text(json.dumps(drift, ensure_ascii=False, indent=2), encoding="utf-8")
+        progress(f"        变更表 → {drift_file}")
 
     stats.elapsed_s = time.time() - t0
     progress(f"完成，耗时 {stats.elapsed_s:.1f}s")

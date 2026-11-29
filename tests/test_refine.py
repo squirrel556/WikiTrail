@@ -79,6 +79,23 @@ def test_validate_reports_missing_terms():
         _validate_groups(payload, ["微服务", "容器化"])
 
 
+def test_validate_accepts_rejected_terms():
+    """不建页的词进 rejected 数组即算交代过——223 页的库不能因为拒建词静默缩水。"""
+    payload = json.dumps({"groups": [
+        {"canonical": "微服务", "aliases": [], "type": "concept",
+         "definition": "x", "confidence": 0.9},
+    ], "rejected": ["容器化", " 系统 "]}, ensure_ascii=False)
+    out = _validate_groups(payload, ["微服务", "容器化", "系统"])
+    assert len(out) == 1 and out[0].canonical == "微服务"
+
+
+def test_validate_rejects_bad_rejected_shape():
+    """rejected 写成字符串会让覆盖检查静默通过，必须当场拦下。"""
+    payload = json.dumps({"groups": [], "rejected": "容器化"}, ensure_ascii=False)
+    with pytest.raises(ValueError, match="rejected"):
+        _validate_groups(payload, ["容器化"])
+
+
 def test_validate_rejects_duplicate_membership():
     """同一个词出现在两个组里，会导致两页争夺同一个别名。"""
     payload = json.dumps({"groups": [
@@ -261,3 +278,25 @@ def test_failed_batch_is_logged_and_others_continue(monkeypatch, tmp_path):
 def test_empty_terms_returns_empty():
     kept, stats = refine_terms({}, cfg={})
     assert kept == {} and stats.batches == 0
+
+# ---------------- W16 修复 3：canonical 防漂移 ----------------
+
+
+def test_validate_rejects_canonical_outside_batch_terms():
+    """canonical 必须是本批输入词的原词，不能改写成更通用的同义词。"""
+    payload = json.dumps({"groups": [
+        {"canonical": "模型", "aliases": ["大语言模型"], "type": "concept",
+         "definition": "x", "confidence": 0.9},
+    ]}, ensure_ascii=False)
+    with pytest.raises(ValueError, match="canonical 必须是本批输入词"):
+        _validate_groups(payload, ["大语言模型"])
+
+
+def test_validate_allows_in_batch_low_frequency_canonical():
+    """规则只拦「不在输入词里」，拦不住频次判断（那是模型的活）。"""
+    payload = json.dumps({"groups": [
+        {"canonical": "大语言模型", "aliases": ["LLM"], "type": "concept",
+         "definition": "x", "confidence": 0.9},
+    ]}, ensure_ascii=False)
+    out = _validate_groups(payload, ["大语言模型", "LLM"])
+    assert out[0].canonical == "大语言模型"

@@ -83,10 +83,18 @@ class FakeEmbed:
         return out
 
 
-def make_npz(tmp_path, names, matrix, filename="entity_vectors.npz"):
+def make_npz(tmp_path, names, matrix, filename="entity_vectors.npz", db_path=None):
+    """手造向量文件。给了 db_path 就写上匹配的内容指纹——
+    否则 W15 的 ensure_fresh 会认为文件过期，用假 embedding 重算，把这里精心构造的
+    几何关系冲掉（测试就测不到阈值逻辑了）。"""
     vp = tmp_path / filename
+    extra = {}
+    if db_path is not None:
+        from kb_retrieval import vectors as V
+
+        extra["digest"] = np.array(V.current_digest(db_path))
     np.savez(vp, names=np.array(names, dtype=object),
-             matrix=np.asarray(matrix, dtype=np.float32), allow_pickle=True)
+             matrix=np.asarray(matrix, dtype=np.float32), allow_pickle=True, **extra)
     return vp
 
 
@@ -160,7 +168,7 @@ def test_claim_hits_threshold_ratio(tmp_path, monkeypatch):
     # 页面综述向量：MCP/智能体对查询方向都远，RAG 正对
     # （MCP 行取 0.4/0.16/0.9：与查询余弦 0.43 < floor 0.5，正好验证低分尾巴过滤）
     matrix = [[0.4, 0.16, 0.9], [0.95, 0.31, 0.0], [0.31, 0.95, 0.0]]
-    make_npz(tmp_path, names, matrix)
+    make_npz(tmp_path, names, matrix, db_path=db_path)
     fake = FakeEmbed()
     monkeypatch.setattr("kb_vector.embed_texts", fake)
 
@@ -244,7 +252,7 @@ def test_route_b_fills_when_text_routes_empty(tmp_path, monkeypatch):
     _stub_retrieve(monkeypatch, [])
     names = ["模型上下文协议", "检索增强生成", "智能体"]
     # MCP 行 0.4/0.16/0.9 -> 与查询余弦 0.43 < 0.5 被低分尾巴过滤，只留两页
-    make_npz(tmp_path, names, [[0.4, 0.16, 0.9], [0.95, 0.31, 0.0], [0.31, 0.95, 0.0]])
+    make_npz(tmp_path, names, [[0.4, 0.16, 0.9], [0.95, 0.31, 0.0], [0.31, 0.95, 0.0]], db_path=db_path)
     fake = FakeEmbed()
     monkeypatch.setattr("kb_vector.embed_texts", fake)
     q = _claim_text("RAG 是一种什么范式")

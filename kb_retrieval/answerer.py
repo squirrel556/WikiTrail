@@ -96,11 +96,19 @@ def build_evidence(evidence: list[dict]) -> list[Evidence]:
 
     为什么重编号：kb_answer 的 n 可能不连续（它按证据资格筛选后跳号），
     而提示词里的 [n] 必须和证据列表严格一一对应，否则校验无从谈起。
+
+    W16 修复 1：source="wiki-summary" 的综述条目**不参与编号**（n=0）。综述是
+    AI 归纳的定位参考、不可引用，给它编号等于给模型一个假的引用位——实测有
+    9 道题因为引用综述编号被判无效引用。原文块照旧从 1 连续。
     """
     out = []
-    for i, h in enumerate(evidence, start=1):
+    counter = 0
+    for h in evidence:
+        is_summary = (h.get("source") or "") == "wiki-summary"
+        if not is_summary:
+            counter += 1
         out.append(Evidence(
-            n=i,
+            n=0 if is_summary else counter,
             text=h.get("text") or "",
             rel_path=h.get("rel_path") or "",
             abs_path=h.get("abs_path") or "",
@@ -121,21 +129,24 @@ def build_prompt(query: str, evidence: list[Evidence], *, text_limit: int = SECT
     渲染带「综述」标记且提示词明确告知不可引用；其余条目为笔记原文块。
     """
     has_summary = any(e.source == "wiki-summary" for e in evidence)
-    head = ("证据（编号全局唯一；标注（综述）的为 AI 归纳定位参考、不可引用，其余为笔记原文，"
-            f"共 {len(evidence)} 条）：") if has_summary else \
-           f"证据（编号全局唯一，均来自笔记原文，共 {len(evidence)} 条）："
+    raw_count = sum(1 for e in evidence if e.source != "wiki-summary")
+    head = ("证据（编号全局唯一，均来自笔记原文，共 " + str(raw_count) + " 条；"
+            "开头标注【综述·不可引用】的段落是 AI 归纳、没有编号、只用于快速定位）："
+            ) if has_summary else \
+           f"证据（编号全局唯一，均来自笔记原文，共 {raw_count} 条）："
     lines = [f"问题：{query}", head]
     for e in evidence:
         if e.source == "wiki-summary":
-            lines.append(f"[{e.n}] 《{e.title}》（综述：AI 归纳，仅定位参考）\n综述：{e.text[:text_limit]}")
+            # W16 修复 1：综述不给 [n]，只作为独立段落出现
+            lines.append(f"【综述·不可引用】《{e.title}》\n综述：{e.text[:text_limit]}")
             continue
         loc = f"（{e.rel_path} 第 {e.start_line}-{e.end_line} 行）" if e.rel_path else ""
         lines.append(f"[{e.n}] 《{e.title}》{e.heading_path}{loc}\n原文：{e.text[:text_limit]}")
     lines.append("请输出 action=answer 动作 JSON：证据足够则归纳作答并标注 [n] 引用；"
                  "不足则 insufficient=true 且 answer 开头写「知识库未找到足够依据」。")
     if has_summary:
-        lines.append("注意：标注（综述）的条目是 AI 归纳，只用于快速定位，结论必须引用原文块编号；"
-                     "引用综述编号视为无效引用。")
+        lines.append("注意：标注【综述·不可引用】的段落是 AI 归纳，综述无编号，不可被引用；"
+                     "结论必须引用原文块的 [n] 编号。")
     return [
         {"role": "system", "content": ANSWER_SYSTEM_PROMPT},
         {"role": "user", "content": "\n\n".join(lines)},

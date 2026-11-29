@@ -9,6 +9,8 @@
 #
 # 运行：.venv\Scripts\python.exe -m pytest tests/test_build.py -q
 
+import sqlite3
+
 import pytest
 
 from kb_ingest import build as B
@@ -258,3 +260,34 @@ def test_no_bodies_flag_keeps_old_behavior(tmp_path, fake_pipeline):
     body = (out / "概念" / "甲.md").read_text(encoding="utf-8")
     assert "甲的综述" not in body                # 没有综述，只有定义
     assert "甲的定义" in body
+
+# ---------------- W16 修复 3：canonical 变更表（验收钩子） ----------------
+
+
+def test_snapshot_page_keys_reads_aliases(tmp_path):
+    """重建前快照：canonical → aliases，供重建后对照页名漂移。"""
+    db = tmp_path / "snap.db"
+    conn = sqlite3.connect(str(db))
+    conn.execute("CREATE TABLE pages (canonical TEXT PRIMARY KEY, aliases TEXT)")
+    conn.executemany("INSERT INTO pages VALUES (?,?)",
+                     [("甲", '["乙"]'), ("丙", "[]")])
+    conn.commit()
+    conn.close()
+    keys = B._snapshot_page_keys(db)
+    assert keys == {"甲": ["乙"], "丙": []}
+    assert B._snapshot_page_keys(tmp_path / "missing.db") == {}
+
+
+def test_canonical_drift_classifies_renamed_and_unknown():
+    """旧名进新组 aliases = 改名（可接受）；既不在 canonical 也不在 aliases = 纯消失。"""
+    old = {"甲": ["乙"], "丙": [], "丁": []}
+    groups = {
+        "乙": RefinedGroup(canonical="乙", aliases=["甲"], type="concept",
+                           definition="x", links=[], confidence=0.9),
+        "丁": RefinedGroup(canonical="丁", aliases=[], type="concept",
+                           definition="y", links=[], confidence=0.9),
+    }
+    drift = B._canonical_drift(old, groups)
+    assert {r["old"]: r["status"] for r in drift} == {"甲": "renamed", "丙": "unknown"}
+    assert [r for r in drift if r["old"] == "甲"][0]["new"] == "乙"
+    assert B._canonical_drift({}, groups) == []

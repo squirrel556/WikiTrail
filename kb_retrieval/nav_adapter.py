@@ -140,7 +140,10 @@ def _materialize_wiki_page(canonical: str, row, vault: Path):
 
 
 def materialize_evidence(state: NavState, *, db_path, vault_root=None) -> list:
-    """把 NavState 的证据占位换成真实正文证据（answerer 的证据字典形状，n 从 1 连续编号）。
+    """把 NavState 的证据占位换成真实正文证据（answerer 的证据字典形状）。
+
+    W16 修复 1：原文块 n 从 1 连续编号；综述条目 n=0，不占编号（提示词里渲染成
+    独立段落「【综述·不可引用】」），[n] 引用体系里根本不存在综述的位置。
 
     红线（ENTERPRISE-SCALE-PLAN 第 0 节）：概念/实体页的 definition 是枢纽页摘要，
     永不作为证据——证据一律取该页面 sources 指向的原始笔记正文。
@@ -179,7 +182,7 @@ def materialize_evidence(state: NavState, *, db_path, vault_root=None) -> list:
                 seen_summary.add(canonical)
                 rel = _norm_rel(row["page_path"]) if row is not None else canonical
                 summary_items.append({
-                    "n": 0,  # 由本函数统一连续编号
+                    "n": 0,  # W16：综述不占编号（只有原文块参与 [n] 引用）
                     "text": text,
                     "rel_path": rel,
                     "abs_path": str(vault / rel) if rel else "",
@@ -202,10 +205,11 @@ def materialize_evidence(state: NavState, *, db_path, vault_root=None) -> list:
             continue
         seen_rel.add(item["rel_path"])
         block_items.append(item)
-    out = summary_items + block_items
-    for i, item in enumerate(out, start=1):
+    # W16 修复 1：只给原文块编号（从 1 连续）。旧做法把综述也算进编号，模型
+    # 看到「[1] 综述」就顺手引用，而综述本来就不可引用 → 整题判无效引用。
+    for i, item in enumerate(block_items, start=1):
         item["n"] = i
-    return out
+    return summary_items + block_items
 
 
 def _page_meta(db_path) -> dict:
@@ -368,11 +372,16 @@ def _trace(state: NavState, evidence) -> list:
         trace.append({"stage": "证据材料化", "items": [
             "共 " + str(len(evidence)) + " 条正文证据（来自页面 sources 指向的原始笔记；枢纽页 definition 不作证据）",
         ]})
-        trace.append({"stage": "引用证据", "items": [
-            "[" + str(h.get("n")) + "] 《" + str(h.get("title")) + "》（第 "
-            + str(h.get("start_line")) + "-" + str(h.get("end_line")) + " 行） " + str(h.get("rel_path"))
-            for h in evidence
-        ]})
+        items = []
+        for h in evidence:
+            if h.get("source") == "wiki-summary":
+                # W16：综述不占编号，trace 里也不给假编号
+                items.append("【综述·不可引用】《" + str(h.get("title")) + "》 " + str(h.get("rel_path")))
+                continue
+            items.append("[" + str(h.get("n")) + "] 《" + str(h.get("title")) + "》（第 "
+                         + str(h.get("start_line")) + "-" + str(h.get("end_line")) + " 行） "
+                         + str(h.get("rel_path")))
+        trace.append({"stage": "引用证据", "items": items})
     trace.append({"stage": "停止原因", "items": [state.stop_reason]})
     return trace
 
@@ -473,21 +482,51 @@ def _rag_connection():
         return None
 
 
+# W16 修复 2b 的守卫：降级后仍作答要求「模型自己没把整题判成无关」。
+# 实测 36 题里 q1 在降级态下对「库内答得出/库外没这回事」几乎没有区分力
+# （B08 语义题 0.0186 vs D01 库外题 0.0189），但库外题一致落在 0.02 以下，
+# 所以只取一个很低的挡位：低于它就是「模型认为这些证据跟问题无关」，按原路径拒答。
+DEGRADED_ANSWER_FLOOR = 0.05
+
+
+def _last_answer_prob(state):
+    """取最后一跳决策里的作答概率（q1），取不到返回 None。"""
+    for hop in reversed(getattr(state, "hops", []) or []):
+        q1 = (getattr(hop, "decision", None) or {}).get("q1") or {}
+        for key in ("probability", "noul"):
+            value = q1.get(key)
+            if isinstance(value, (int, float)):
+                return float(value)
+    return None
+
+
+def _degraded_answer_allowed(state) -> bool:
+    """降级但已读到页时是否仍作答（W16 修复 2b 的守卫）。"""
+    prob = _last_answer_prob(state)
+    if prob is None:
+        return True
+    return prob >= DEGRADED_ANSWER_FLOOR
+
+
 def run_navigator(query, *, provider, db_path, retriever=None, llm=None, cfg=None,
                   vault_root=None, model_name=None, max_hops=3, max_pages=8,
                   pages_per_hop=2):
     """一条龙：粗筛 → 多跳导航 → 证据材料化 → 回答模型作答（全部走公开入口）。
 
-    返回 (NavState, response)。降级（state.degraded）时 response 不带答案
+    返回 (NavState, response)。降级且**没有**可材料化的证据时 response 不带答案
     （answer=None、evidence=[]），由调用方路由到 RAG 线入口再用 with_rag_fallback 补答。
+    W16 修复 2b：降级但已读到页（证据非空）时仍作答——原先整题丢证据、跳过作答，
+    实测 A06/A07/A11/C01/C02/C04 起始页选对、页也读了，却因 q1 低于作答阈值被判降级，
+    证据白丢；trace 会标注「降级但有证据」。
     llm/cfg 传 None 时由 answerer 现场加载 kb_llm（真调用，花钱）。
     """
     state = navigate(query, provider=provider, retriever=retriever, db_path=db_path,
                      max_hops=max_hops, max_pages=max_pages, pages_per_hop=pages_per_hop)
-    if state.degraded:
+    evidence = materialize_evidence(state, db_path=db_path, vault_root=vault_root)
+    if state.degraded and (not evidence or not _degraded_answer_allowed(state)):
         return state, to_response(state, answer=None, evidence=[], db_path=db_path,
                                   model_name=model_name)
-    evidence = materialize_evidence(state, db_path=db_path, vault_root=vault_root)
+    degraded_with_evidence = bool(state.degraded)
     # W14 第 3 步：作答前按节回补证据（expand_evidence 走 RAG 库的 chunks 表）
     rag_conn = _rag_connection()
     try:
@@ -496,5 +535,13 @@ def run_navigator(query, *, provider, db_path, retriever=None, llm=None, cfg=Non
     finally:
         if rag_conn is not None:
             rag_conn.close()
-    return state, to_response(state, answer=asdict(answer_result), evidence=evidence,
-                               db_path=db_path, model_name=model_name)
+    response = to_response(state, answer=asdict(answer_result), evidence=evidence,
+                           db_path=db_path, model_name=model_name)
+    if degraded_with_evidence:
+        response["trace"].append({"stage": "降级但有证据", "items": [
+            "导航判定证据不足（q1 低于作答阈值），但已材料化 " + str(len(evidence))
+            + " 条证据，仍照常作答（W16 修复 2b：不再整题丢弃）",
+            "停止原因：" + str(state.stop_reason or "未知"),
+        ]})
+        response["directory"]["fallback_reason"] = "导航未收敛但已有证据，按已读页作答"
+    return state, response

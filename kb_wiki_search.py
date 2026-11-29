@@ -371,6 +371,16 @@ def claim_hits(query: str, *, db_path=None, vector_path=None,
         return []
     db = db_path or WIKI_INDEX_DB
     vp = Path(vector_path) if vector_path else Path(db).with_name("entity_vectors.npz")
+    # W15：综述重写了但页数没变时，老判断（只看文件在不在）会一直用旧向量。
+    # 但这里只"刷新已有文件"，不无中生有：查询路径上顺手编码全库会变成一次
+    # 沉重且不可预期的副作用（第一次搜索卡十几秒）。没有向量文件就让路 B 缺席，
+    # 建向量由建库/retriever 的显式入口负责。
+    if not vp.exists():
+        return []
+    try:
+        vectors.ensure_fresh(db, vp)
+    except Exception:  # noqa: BLE001 - 路 B 是补位通道，任何异常都只让它缺席
+        pass
     if not vp.exists():
         return []
     import pickle

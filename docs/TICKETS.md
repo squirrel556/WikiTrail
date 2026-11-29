@@ -1498,8 +1498,50 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 **已知边界**：①旧库（pages 无 summary 列）综述层自动退化为 0 条，行为与改造前一致；②nav 线整篇笔记证据（无 seq/heading_path）走 none 不回补——按节回补的红利落在带块级元数据的证据上，nav 线证据块级材料化属后续票；③总预算 6000 下典型证据池 4-6 条每条 ≤1500，极端堆积触发 budget-cut（测试已覆盖该路径）。
 
 ---
-## 建议节奏
+## W16 · v3 回退三修复：综述编号 / 首跳必读 / canonical 防漂移（✅ 已完成 2026-11-29，V2 整改第 16 票）
 
+> 票源：用户手书任务书 W16（三个病灶：①综述占编号被误引 ②起始页选对但不读 ③canonical 被改成通名）。前置 W15 已把生产库以 `--with-bodies` 全量重建（287 页 / 124 页有综述），综述层首次在生产库生效，v3 的 36 题跑出 citation 0.4167、invalid 0.125、convergence 0.50。
+
+**修复 1 综述不占编号（kb_retrieval/nav_adapter.py、kb_retrieval/answerer.py）**：
+- `materialize_evidence`：原文块 `enumerate(block_items, start=1)` 从 1 连续编号；综述条目 `n=0`（不进引用空间），`out = summary_items + block_items` 的拼接顺序不变；trace「引用证据」对综述输出【综述·不可引用】《页名》。
+- `build_evidence`：综述跳过编号（`is_summary` → `n=0`），原文块 `counter` 连续；`build_prompt` 综述段渲染为【综述·不可引用】《页名》\n综述：…（无 `[n]`），首行说明「共 N 条原文，综述无编号、只用于定位」，尾句改「综述无编号，不可被引用」。`kb_citation.citable` 仍排除 wiki-summary（双保险）。
+
+**修复 2 第 1 跳程序直读 + 降级但有证据也作答（kb_retrieval/navigator.py、kb_retrieval/nav_adapter.py）**：
+- `_build_questions(candidates, with_choices=False)` 复用「候选为空就不发 q3」的分支；`first_hop = round_no == 1` 时不发 q3，`_first_hop_choices` 按 W14 的 `_pool_score` 顺序程序读头名（预算照扣、visited 照记、出链照入池），`decision["_program"]` 标注；第 2 跳起恢复三问，**决策调用次数不增**。
+- **前提修正**：起始页在循环前就已读（`navigator.py:203`），A06 等题的真因不是「没读」，而是 q2<expand_threshold 停步 → q1<answer_threshold → `degraded=True` → `run_navigator` 把已材料化证据整题丢弃。故只改「跳过 q3」对 A06 是 no-op，必须同时改降级分支。
+- `run_navigator`：降级且**无证据**才拒答（answer=None + 走 RAG 回退）；降级但已读到页 → 照常作答，trace 加一段「降级但有证据」，directory.fallback_reason 标注「导航未收敛但已有证据，按已读页作答」。
+- 守卫 `DEGRADED_ANSWER_FLOOR = 0.05`：最后一跳 q1 低于挡位视为「模型认为证据与问题无关」，按原路径拒答。依据：库外题 q1 一致在 0.02 以下（D01 0.0189 / D02 0.0173 / D08 0.0089），无守卫时库外题 correct_refusal 1.0→0.625；有守卫回到 1.0。
+
+**修复 3 canonical 防漂移（kb_ingest/refine.py、kb_ingest/build.py）**：
+- 提示词：canonical 必须直接照抄本组输入词里出现次数最多的原词，不得改写成更通用/更短的同义词，同义写法全部进 aliases。
+- `_validate_groups` 硬规则：canonical 不在本批输入词内直接抛错（`canonical 必须是本批输入词里的原词…`）。
+- 验收钩子（无即时效果）：`_snapshot_page_keys`（重建前快照 pages.canonical+aliases）+ `_canonical_drift`（旧名进新 aliases → renamed；否则 unknown）→ 建库尾部打印「⚠ canonical 变更 N 条（改名 x / 纯消失 y）」并写 `work_dir/canonical_drift.json`。
+
+**验收（36 题 v4，`data/eval_report_v4_fix123.json`，不重建库）**：
+
+| 指标 | v3 | v4a（仅修复 1+2a） | v4b（2b 无守卫） | v4（2b+守卫，交付版） |
+|---|---|---|---|---|
+| citation_accuracy | 0.4167 | 0.4028 | 0.5556 | **0.5880**（目标 ≥0.55 ✓） |
+| decision_hit | 0.4167 | 0.4167 | 0.6667 | **0.6389** |
+| citation_self_consistent | 0.50 | 0.50 | 0.8333 | **0.7222** |
+| invalid_citation_rate | 0.125 | 0.0 | 0.0 | **0.0** ✓ |
+| convergence_rate | 0.50 | 0.50 | 0.50 | **0.50（目标 0.62 ✗）** |
+| 库外题 correct_refusal | 1.0 | 1.0 | 0.625 | **1.0** ✓ |
+| 决策 input token | 36031 | 28943 | 28943 | **28943（−19.7%）** |
+| 作答 input token | 28037 | 38167 | 69611 | **56765（+102%，预期成本）** |
+| pages_read / wrong_read | 8 / 7 | 45 / 44 | 45 / 44 | **45 / 44** |
+
+- 修复 1 直接消掉 invalid 引用（0.125→0），引用条数由每答 1 条涨到 1-4 条；修复 2 让 6 道「起始页选对却被判降级」的题（A06/A07/A11/C01/C02/C04）从拒答变为作答，A07/A11/C02/C04 引用准确率 1.0。
+- **convergence 未达 0.62**：指标判据是 `stop_reason == 证据足够`，这批题停步是「无值得跳转页」（q2 < expand_threshold=0.3），属决策阈值标定（T19），读页/作答路径改不动它。v4 报告需注明。
+- detour 0.875→0.978、读页 8→45：第 1 跳程序直读 `pages_per_hop`=2 页所致；改成直读 1 页可减半，但证据变少，本票未验证（候选优化项）。
+- 逐题翻转见 `.workbuddy/memory/2026-11-29.md`；A01/B01/B05/B06/E01 的 recall_hit 仍 False（gold 因 canonical 漂移对不上，如 模型↔大语言模型、智能体↔Agent）——**v4 仍受 canonical 漂移影响**，本票只埋钩子，收敛需定向重建。
+
+**测试**：新增 11 条（answerer 综述编号 1、navigator 首跳 3、nav_adapter 降级作答 3、refine canonical 2、build 漂移钩子 2）+ 改写 5 条（综述引用校验改引 [0]、池滞留剧本改 canonical 选页、首跳剧本、prompt 顺序断言）。全仓 **483 passed**（v3 基线 472 → +11）。
+
+**已知边界**：①降级作答在 q1∈[0.05, 0.5) 之间会作答，若模型自信错答会拉低准确率（B08 语义题 q1=0.0186 被守卫挡回，属可接受损失）；②`DEGRADED_ANSWER_FLOOR` 是经验挡位，正式标定归 T19；③canonical 防漂移对存量库无回溯效果，需在有预算时定向重建。
+
+---
+## 建议节奏
 | 阶段 | Tickets | 产出 |
 |---|---|---|
 | 第 1 天 | T0–T2（含 T1B、T1C） | 契约 + 决策层 + **可信的评测尺** + 候选词跑通 |
