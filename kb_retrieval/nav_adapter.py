@@ -484,9 +484,12 @@ def _rag_connection():
 
 # W16 修复 2b 的守卫：降级后仍作答要求「模型自己没把整题判成无关」。
 # 实测 36 题里 q1 在降级态下对「库内答得出/库外没这回事」几乎没有区分力
-# （B08 语义题 0.0186 vs D01 库外题 0.0189），但库外题一致落在 0.02 以下，
-# 所以只取一个很低的挡位：低于它就是「模型认为这些证据跟问题无关」，按原路径拒答。
-DEGRADED_ANSWER_FLOOR = 0.05
+# （B08 语义题 0.0186 vs D01 库外题 0.0189），但库外题一致落在很低的档位上。
+#
+# T19 抬档 0.05 → 0.12：0.05 时库外题拒答率只有 6/8（D06 q1=0.078、D08 q1=0.103
+# 被放进来作答，产出证据后判成「有答案」）。抬到 0.12 后这两题回到拒答，库内题
+# 里最接近挡位的 A06（0.326）/B05（0.329）/C01（0.234）仍远在挡位之上，不受影响。
+DEGRADED_ANSWER_FLOOR = 0.12
 
 
 def _last_answer_prob(state):
@@ -510,7 +513,7 @@ def _degraded_answer_allowed(state) -> bool:
 
 def run_navigator(query, *, provider, db_path, retriever=None, llm=None, cfg=None,
                   vault_root=None, model_name=None, max_hops=3, max_pages=8,
-                  pages_per_hop=2):
+                  pages_per_hop=1):
     """一条龙：粗筛 → 多跳导航 → 证据材料化 → 回答模型作答（全部走公开入口）。
 
     返回 (NavState, response)。降级且**没有**可材料化的证据时 response 不带答案

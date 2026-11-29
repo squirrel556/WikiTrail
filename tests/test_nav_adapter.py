@@ -650,3 +650,22 @@ def test_web_wiki_stream_cards(tmp_path, monkeypatch):
     assert events[0]["type"] == "progress" and events[0]["stage"] == "卡片选择"
     assert events[-1]["type"] == "result"
     assert events[-1]["data"]["mode"] == "cards"
+
+
+def test_t19_degraded_answer_floor_refuses_low_confidence():
+    """T19 把降级作答挡位从 0.05 抬到 0.12：库外题 D06(0.078)/D08(0.103) 回到拒答。
+
+    0.05 时这两题被放进来作答并产出证据，库外题拒答率只有 6/8；抬到 0.12 后 8/8。
+    库内最接近挡位的 C01(0.234)/A06(0.326)/B05(0.329) 远在挡位之上，不受影响。
+    """
+    from kb_retrieval.nav_adapter import DEGRADED_ANSWER_FLOOR, _degraded_answer_allowed
+
+    def state_with(prob):
+        hop = type("H", (), {"decision": {"q1": {"probability": prob}}})()
+        return type("S", (), {"hops": [hop]})()
+
+    assert DEGRADED_ANSWER_FLOOR == 0.12
+    assert not _degraded_answer_allowed(state_with(0.078))   # D06
+    assert not _degraded_answer_allowed(state_with(0.103))   # D08
+    assert _degraded_answer_allowed(state_with(0.234))       # C01
+    assert _degraded_answer_allowed(state_with(0.326))       # A06

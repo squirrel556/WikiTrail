@@ -329,3 +329,19 @@ def test_second_hop_uses_three_questions(tmp_path):
                      retriever=fake_retrieve, db_path=make_db(tmp_path))
     assert "q3" in provider.calls[2]["questions"]
     assert len(provider.calls) == 3
+
+
+def test_t19_defaults_are_calibrated():
+    """T19 标定结果写进默认参数：answer 0.35 / expand 0.3 / pph 1。
+
+    36 题强制轨迹离线重放：answer 0.5→19/36、0.4→22/36、0.35→24/36（达标 ≥0.62）。
+    expand 四档结果完全一致（q1 判断在前），pph 2→1 在 10 题 A/B 里 citation 无损、读页 −43%。
+    默认值被改回去，收敛率会静默掉回 0.53 而没人报警，所以锁一条签名断言。
+    """
+    import inspect
+    import kb_retrieval.navigator as NAV
+
+    sig = inspect.signature(NAV.navigate)
+    assert sig.parameters["answer_threshold"].default == 0.35
+    assert sig.parameters["expand_threshold"].default == 0.3
+    assert sig.parameters["pages_per_hop"].default == 1

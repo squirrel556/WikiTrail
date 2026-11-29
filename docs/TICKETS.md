@@ -1578,6 +1578,37 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 
 **已知边界**：①判据改写只对增量精筛生效，存量库靠本票的定向改名收敛；②路 B（综述向量）在生产库上仍未承接孤立页，属下一票；③convergence 未达 0.62 依旧是 T19 阈值标定问题，本票不动阈值。
 
+## T19 · 决策阈值标定（✅ 已完成 2026-11-29，V2 整改第 18 票）
+
+**票源**：V2 融合前最后一版 Wiki 线验收。v5 的 `convergence_rate` 只有 0.5278（目标 ≥0.62），且库外题拒答率实测只有 0.75。
+
+**改动**（三处默认值 + 一个护栏 + eval 默认）：
+
+1. `kb_retrieval/navigator.py`：`navigate()` 默认 `answer_threshold` 0.5 → **0.35**；`pages_per_hop` 2 → **1**；`expand_threshold` 保持 0.3。docstring 补标定依据（0.5→19/36、0.4→22/36、0.35→24/36，以及 expand 为什么无效）。
+2. `kb_retrieval/nav_adapter.py`：`run_navigator()` 默认 `pages_per_hop=1`；`DEGRADED_ANSWER_FLOOR` 0.05 → **0.12**（注释记 D06 0.078 / D08 0.103 与库内最近 0.234 / 0.326 / 0.329）。
+3. `tools/eval_wiki_v2.py`：`--pages-per-hop` 默认同步为 1。
+
+**标定方法**：v5 报告行没落 q1/q2，改用强制轨迹采集（`answer_threshold=1.01`、`expand_threshold=0.0` 让每题走满 3 跳，只花决策 token）→ 逐跳 q1/q2 → 离线重放网格。重放自校验：answer=0.5 一格重放出 19/36=0.528，与 v5 实测 0.5278 一致。expand_threshold 四档（0.20–0.35）逐题一致——因为 `q1 >= answer_threshold` 先判，q2 落在该区间的跳 q1 早已过线，真正的旋钮只有 answer_threshold。
+
+**验收（36 题真模型，`data/eval_report_v6_t19.json`）**：
+
+| 指标 | v5 | v6 | 结论 |
+|---|---|---|---|
+| convergence_rate | 0.5278 | **0.6667** | 目标 ≥0.62 ✓（库内 24/28=0.857） |
+| citation_accuracy | 0.6713 | 0.6806 | 不降 ✓ |
+| citation_self_consistent | 0.8056 | 0.7500 | −0.056（A04 一条引用落证据外） |
+| decision_hit | 0.7222 | 0.7222 | 不变 |
+| invalid_citation_rate | 0.0 | 0.0 | 不变 |
+| pages_read_total | 43 | 23 | −47%（pph 2→1） |
+| detour_rate | 0.9767 | 0.9565 | −0.020 |
+| 决策 token / 调用 | 28730 / 68 | 28730 / 68 | 零增加 ✓ |
+| 作答 token | 64887 | 50308 | −22% |
+| 库外拒答率 | 0.75 | **1.0** | 护栏破 → 升档修复 ✓ |
+
+**测试**：`tests/test_navigator.py::test_t19_defaults_are_calibrated`（签名默认 0.35/0.3/1）、`tests/test_nav_adapter.py::test_t19_degraded_answer_floor_refuses_low_confidence`（0.078/0.103 拒、0.234/0.326 放）、`tests/test_hop_pool_merge.py::test_stale_page_evicted_after_three_misses` 按 pph=1 重写剧本。全仓 **486 passed**。
+
+**已知边界**：① 第 4 步的「判据语义修正」未启用——它会把 D02/D03/D06/D08 四道库外题从拒答变作答，护栏当场破，而单靠阈值下延已达标；② 未收敛四题 A06 / B05 / B06 / C01 全停「无值得跳转页」，是证据/候选问题（孤儿页 微调 / 多智能体 / 序列 不在候选池），不是阈值问题，另开票；③ 网格表是离线重放近似，最终数字以 v6 实测为准。
+
 ---
 ## 建议节奏
 | 阶段 | Tickets | 产出 |

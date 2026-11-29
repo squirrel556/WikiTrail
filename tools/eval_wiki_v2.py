@@ -560,7 +560,7 @@ def main():
     ap.add_argument("--limit", type=int, default=None, help="只跑前 N 题（先小样）")
     ap.add_argument("--max-hops", type=int, default=3)
     ap.add_argument("--max-pages", type=int, default=8)
-    ap.add_argument("--pages-per-hop", type=int, default=2)
+    ap.add_argument("--pages-per-hop", type=int, default=1)  # T19：pph=1 为生产默认
     ap.add_argument("--max-select", type=int, default=DEFAULT_MAX_SELECT)
     args = ap.parse_args()
 

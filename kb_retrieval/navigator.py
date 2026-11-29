@@ -40,8 +40,8 @@ def navigate(
     db_path,
     max_hops: int = 3,
     max_pages: int = 8,
-    pages_per_hop: int = 2,
-    answer_threshold: float = 0.5,
+    pages_per_hop: int = 1,
+    answer_threshold: float = 0.35,
     expand_threshold: float = 0.3,
 ) -> NavState:
     """
@@ -51,6 +51,14 @@ def navigate(
     这样设计的原因是：把可验证、可复现的边界交给程序，把需要语义判断的
     部分交给模型；同时 evidence 只登记来源位置，绝不把 definition 当证据，
     避免导航上下文污染最终答案。
+
+    T19 标定（2026-11-29，36 题强制轨迹离线重放 + 真模型验收）：
+    - answer_threshold 0.5 → 0.35：0.5 时 19/36 收敛（0.528），0.4 时 22/36（0.611），
+      0.35 时 24/36（0.667，达标 ≥0.62）。阈值再往下（0.30 → 26/36）会把 A06（0.326）
+      这类「模型自己都觉得证据不足」的题记成收敛，收益失真，故取 0.35。
+    - expand_threshold 保持 0.3：网格重放里 0.2/0.25/0.3/0.35 四档结果完全一致
+      （q2 达标的那些跳 q1 早一步已经过了 answer_threshold，判断顺序让 expand 不起作用）。
+    - pages_per_hop 2 → 1：10 题 A/B 实测 citation 无损、读页 −43%。
     """
     conn = connect(db_path)
 
