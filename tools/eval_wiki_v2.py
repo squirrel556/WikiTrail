@@ -432,6 +432,39 @@ def correct_refusal_rate(rows: list) -> dict:
             "correct_refusal_rate": sum(1 for r in nik if r.get("correct_refusal")) / len(nik)}
 
 
+def bucket_metrics(rows: list) -> dict:
+    """W19：按 gold 是否为空分桶，库内/库外各用独立分母（口径归位）。
+
+    历史口径把 8 道库外题（gold 为空、正确行为是拒答）当成"答错"计入同一分母：
+    citation_accuracy=0 / decision_hit=False 直接把均值拉低约 18pt，报告失真。
+    本函数只重算口径，不碰任何检索/导航/作答逻辑：
+
+    - in_kb（gold 非空）：决策后命中、引用正确率等按库内题各自分母；
+    - not_in_kb（gold 空）：正确率 = correct_refusal_rate（没产出证据 = 正确拒答），
+      decision_hit / citation_accuracy 在桶里保留原值但标注不适用。
+
+    桶内字段由 summarize() 的 agg() 产出（同一套汇总公式，避免第二真相源）。
+    """
+    def _bucket(items: list, name: str, correctness: str) -> dict | None:
+        if not items:
+            return None
+        out = {"bucket": name, "count": len(items), "correctness_metric": correctness}
+        out.update(summarize_rows(items).get("all") or {})
+        if name == "not_in_kb":
+            refuse = sum(1 for r in items if r.get("correct_refusal")) / len(items)
+            out["correct_refusal_rate"] = refuse
+            out["answered_rate"] = 1 - refuse
+            out["decision_hit_note"] = "gold 为空，命中与否无定义"
+            out["citation_accuracy_note"] = "库外题不看引用正确率"
+        return out
+
+    return {
+        "in_kb": _bucket([r for r in rows if r.get("gold")], "in_kb", "citation_accuracy"),
+        "not_in_kb": _bucket([r for r in rows if not r.get("gold")], "not_in_kb",
+                             "correct_refusal_rate"),
+    }
+
+
 # ============== 基线与报告 ==============
 
 def load_baseline(path) -> dict:
@@ -447,6 +480,11 @@ def load_baseline(path) -> dict:
     if isinstance(metrics, dict):
         return metrics
     return data if isinstance(data, dict) else {}
+
+
+def _pct(value) -> str:
+    """百分比渲染；None / 非数值显示为 —（分桶后部分指标不适用）。"""
+    return f"{value:.1%}" if isinstance(value, (int, float)) else "—"
 
 
 def render_markdown(rows: list, metrics: dict, path_q: dict, refusal: dict,
@@ -465,6 +503,28 @@ def render_markdown(rows: list, metrics: dict, path_q: dict, refusal: dict,
     ]
     cur = metrics.get("all") or {}
     old = base.get("all") or {}
+
+    # W19：库内/库外分桶（正文主口径）。all 口径保留在下方"与基线对比"里只作历史对照。
+    in_kb = cur.get("in_kb") or {}
+    nik = cur.get("not_in_kb") or {}
+    if in_kb or nik:
+        lines += ["## 分桶指标（库内 / 库外分母分离）", "",
+                  "| 桶 | 题数 | 决策后命中 | 引用正确率 | 引用自洽率 | 越界引用率 | 正确拒答率 |",
+                  "|---|---:|---:|---:|---:|---:|---:|"]
+        if in_kb:
+            lines.append(
+                f"| 库内（gold 非空） | {in_kb['count']} | {_pct(in_kb.get('decision_hit'))} | "
+                f"{_pct(in_kb.get('citation_accuracy'))} | "
+                f"{_pct(in_kb.get('citation_self_consistent'))} | "
+                f"{_pct(in_kb.get('invalid_citation_rate'))} | — |")
+        if nik:
+            lines.append(
+                f"| 库外（gold 空） | {nik['count']} | — | — | — | — | "
+                f"{_pct(nik.get('correct_refusal_rate'))} |")
+        lines += ["",
+                  "> 库外题的正确行为是拒答，正确率按 correct_refusal_rate 计，不参与"
+                  "引用正确率/决策命中的判定。历史版本（v2–v7 报告的 metrics.all）把库外题"
+                  "的 0 分混进同一分母，已不是本表口径，两者**不可直接混比**。"]
     keys = [
         ("decision_hit", "决策后命中"),
         ("citation_accuracy", "引用正确率"),
@@ -472,7 +532,10 @@ def render_markdown(rows: list, metrics: dict, path_q: dict, refusal: dict,
         ("invalid_citation_rate", "越界引用率"),
         ("recall@24", "快照命中（参考）"),
     ]
-    lines += ["## 与基线对比（all）", "", "| 指标 | 基线 | 本次 | 变化 |", "|---|---:|---:|---:|"]
+    lines += ["", "## 与基线对比（all 口径，含库外题分母）", "",
+              "> 历史口径：库外题（gold 空）也计入分母，数值系统性偏低；"
+              "与上方分桶表不可混比，保留仅为对齐旧报告。", "",
+              "| 指标 | 基线 | 本次 | 变化 |", "|---|---:|---:|---:|"]
     for key, label in keys:
         c = cur.get(key, 0)
         o = old.get(key)
@@ -623,6 +686,8 @@ def main():
                   f"证据={len(r['evidence_paths'])} 耗时={r['elapsed_ms']:.0f}ms")
 
     metrics = summarize_rows(rows)
+    # W19：metrics.all 保留原口径数字（历史对照用），另挂 in_kb / not_in_kb 两个子桶。
+    metrics.setdefault("all", {}).update(bucket_metrics(rows))
     path_q = path_quality(rows)
     refusal = correct_refusal_rate(rows)
     base = load_baseline(baseline_path)

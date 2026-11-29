@@ -421,3 +421,64 @@ def test_load_baseline_shapes(tmp_path):
     # 文件不存在 -> 空 dict
     assert V2.load_baseline(tmp_path / "nope.json") == {}
     assert V2.load_baseline(None) == {}
+
+# ---------- W19：库内/库外分桶（metrics.all 的子桶）----------
+
+def _bucket_row(gold, citation=1.0, refusal=False, decision=True):
+    """一题最小行：gold 空 = 库外题，correct_refusal 表示是否正确拒答。"""
+    return {"id": "X", "type": "alias" if gold else "not_in_kb",
+            "decision_hit": decision, "evidence_coverage": 1.0,
+            "citation_total": 1, "citation_accuracy": citation,
+            "citation_self_consistent": citation, "invalid_citation_rate": 0.0,
+            "elapsed_ms": 100.0, "gold": gold, "correct_refusal": refusal,
+            "decision_tokens": {"input_tokens": 10, "output_tokens": 2},
+            "answer_tokens": {"input_tokens": 20, "output_tokens": 5},
+            "recall_hit": True if gold else None, "engine": "navigator"}
+
+
+def test_bucket_metrics_splits_in_kb_and_not_in_kb():
+    rows = [_bucket_row(["RAG"], 1.0), _bucket_row(["Agent"], 0.5),
+            _bucket_row([], 0.0, True), _bucket_row([], 0.0, False)]
+    b = V2.bucket_metrics(rows)
+    in_kb, nik = b["in_kb"], b["not_in_kb"]
+    assert in_kb["count"] == 2 and in_kb["correctness_metric"] == "citation_accuracy"
+    assert in_kb["citation_accuracy"] == pytest.approx(0.75)
+    assert in_kb["decision_hit"] == 1.0
+    assert nik["count"] == 2 and nik["correctness_metric"] == "correct_refusal_rate"
+    assert nik["correct_refusal_rate"] == 0.5
+    assert nik["answered_rate"] == pytest.approx(0.5)
+
+
+def test_bucket_metrics_keeps_old_all_caliber():
+    rows = [_bucket_row(["RAG"], 1.0), _bucket_row(["Agent"], 0.0),
+            _bucket_row([], 0.0, True), _bucket_row([], 0.0, True)]
+    metrics = {"all": dict(V2.summarize_rows(rows)["all"])}
+    metrics["all"].update(V2.bucket_metrics(rows))   # 与 main() 同一写法
+    allm = metrics["all"]
+    # 旧口径保留：库外题的 0 分仍在分母里（历史对照用）
+    assert allm["count"] == 4
+    assert allm["citation_accuracy"] == pytest.approx(0.25)
+    # 新口径：库内 0.5、库外 100% 拒答 —— 与上面的 0.25 不可混比
+    assert allm["in_kb"]["citation_accuracy"] == pytest.approx(0.5)
+    assert allm["not_in_kb"]["correct_refusal_rate"] == 1.0
+
+
+def test_bucket_metrics_empty_bucket_is_none():
+    assert V2.bucket_metrics([_bucket_row(["RAG"])])["not_in_kb"] is None
+    assert V2.bucket_metrics([_bucket_row([], 0.0, True)])["in_kb"] is None
+    assert V2.bucket_metrics([]) == {"in_kb": None, "not_in_kb": None}
+
+
+def test_render_markdown_uses_bucket_table():
+    rows = [_bucket_row(["RAG"], 1.0), _bucket_row([], 0.0, True)]
+    metrics = {"all": dict(V2.summarize_rows(rows)["all"])}
+    metrics["all"].update(V2.bucket_metrics(rows))
+    md = V2.render_markdown(rows, metrics, {}, V2.correct_refusal_rate(rows), {},
+                            "navigator", {"cases": "c.json", "wiki_db": "w", "db": "d"})
+    assert "## 分桶指标（库内 / 库外分母分离）" in md
+    assert "| 库内（gold 非空） | 1 | 100.0% | 100.0% |" in md
+    assert "| 库外（gold 空） | 1 | — | — | — | — | 100.0% |" in md
+    assert "不可直接混比" in md
+    # 旧 all 口径表格保留但已标注，不与分桶表混比
+    assert "## 与基线对比（all 口径，含库外题分母）" in md
+
