@@ -1736,6 +1736,47 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 **测试**：全仓 524 passed（基线 495 + W20 新增 29）。
 
 **已知边界**：① E01（序列）未翻转——序列枢纽页在精筛阶段就被判掉（票外），批 3 无页可挂，留待复活该页后复测；② B06 验收项「证据含多智能体枢纽页」只部分达成：证据页仍是 CrewAI/Plan/笔记，但引用落进讲多智能体协作的笔记原文，题目 0→1.0；③ 平均耗时 3,531→7,477 ms 来自网络时延与作答重试（C03 曾因 WinError 10054 整题判零，answerer.answer 已加一次重试），非算力变化；④ 库外题判据改为「没证据 或 答案自述没找到依据」（D02 证据非空但明确写「没有关于考驾照的内容」，旧判据误判答错）；⑤ 18 页 summary 来自 refine definition 而非重生成，属兜底而非模型定义。
+## W21 · 精筛批失败补偿 + 序列页复活 + 1007 词清账（✅ 已完成 2026-11-30，V2 整改第 22 票）
+
+**票源**：W15 全量重建时精筛 61/353 批失败（JSON 截断与网络中断），失败批整批丢弃，而 build 只打印「85/85 批全成」——统计口径掩盖了损失，「序列」恰在第 1 失败批里，从未获得 keep/reject 判定。这是「零静默失败」红线的违例：有日志但无统计、无补偿。
+
+**第 1 步 · 补偿机制（留代码，以后每次建库自动生效）**
+
+1. kb_ingest/refine.py：RefineStats 增 failed_terms；失败分支累加该批词数；新增 load_failed_terms（读 data/refine_failed.jsonl、去重保序、坏行跳过）与 compensate_failed(terms, failed_terms, *, kept, batch_size=COMPENSATION_BATCH_SIZE=10, …)（词表缺上下文的词直接进 still；其余按 10 词/批重判，成功并入 kept，仍失败写 data/refine_failed_still.jsonl）。
+2. kb_ingest/build.py：新增 _refine_progress_line —— 零失败显示「精筛完成：N 组（S/T 批成功，0 批失败）」，有失败显示「…（S/T 批成功，F 批失败含 M 词→已落盘待补）」并在 [3/6] 后打印显式警告；失败时自动进入补偿轮（费用门沿用 build 的 estimate_cost 与 --yes / 交互确认），补偿结束打印「补偿轮：重判 N 批 → 补回 X 组，仍失败 Y 词」与词清单，零静默。
+3. 测试：tests/test_refine.py +4（failed_terms 计数 / load_failed_terms 去重保序 / compensate 合并成功与仍失败清单 / 无上下文词直接进 still）、tests/test_build.py +1（_refine_progress_line 带失败批文案）。全仓 529 passed。
+
+**第 2 步 · 序列页复活（零模型成本，实测 1.3k token）**
+
+票面称「T4 判定可用作输入」，但全仓无机器可读 T4 留档；单词重跑精筛（1,318 token）模型仍判「序列」为通名拒收（正是整批失败从未被判过那类词），故按票面人工判定构造：canonical=序列、type=concept、definition=「按一定顺序排列的一列元素，每一项都有确定的位置。」、aliases=[sequence, 序列转换]、confidence=1.0。综述生成 859 token 但模型写偏成「序列转换」（已改为定义句本身）。概念/序列.md 落盘、degree=16（links 8 + backlinks 8）、alias_index 三条命中。
+
+**第 3 步 · 1007 词清账（唯一模型费用大头）**
+
+1. 失败批去重后 1007 词 → 10 词/批 101 批；预估 estimate_cost(1007)=225,568 in / 201,400 out ≈ 0.63 元（按 W15 实测折算约 1 元）。可续跑脚本逐批落盘 data/w21_compensation_ledger.json（keep / reject / still 三分），中途网关抖动（WinError 10061）不丢账。
+2. 实测：**keep 216 / reject 789 / still 2，token 640,238**，与预估吻合；still 2 词写 data/refine_failed_still.jsonl。
+3. 合并（canonical 防漂移）：先按既有组的正名与别名建归一化索引，补偿组只要有一个词命中既有页就并作该页别名（模型→大语言模型、Agent/Agents→智能体、AI→人工智能、注意力→注意力机制、向量→Embedding、技能→Skill、codex→Codex、LLMs→大语言模型），绝不新开同名页：213 个补偿组 → 并入既有 198 / 新建 15，总组 **332**；明细 data/w21_merge_report.json。
+4. 新页正文 45 页生成（43 成功 / 2 失败 JSONDecodeError → 重试 2/2 成功），token 59,260；render 332 页、双链 1,987、孤立 0；知识页 84 页 74 块 关联链接 1,283；索引 pages 332 / aliases 629 / out_links_total 1,617；vectors digest 8b3510ca → 6c0158fc → **49565ced**（三次重编均 True）。
+
+**v8 → v9（36 题真模型，data/eval_report_v9_w21.json）**
+
+| 指标 | v8 | v9 | 变化 |
+|---|---:|---:|---|
+| 库内 引用精确率（28 题） | 92.86% | **98.21%** | +5.35pt |
+| 库内 引用命中率 | 96.43% | **100%** | +3.57pt |
+| 库内 决策后命中 | 96.43% | **100%** | +3.57pt |
+| 库外 拒答正确率（8 题） | 100% | 100% | = |
+| all 引用正确率（旧口径） | 72.22% | 76.39% | +4.17pt |
+| 起始页选对率 | 85.71% | **89.29%** | +3.58pt |
+| 收敛率 | 72.22% | 72.22% | = |
+| 读页总数 / 绕路率 | 32 / 96.9% | 32 / 96.9% | = |
+
+逐题翻转 4 题（data/eval_v9_w21_flips.md）：**E01（序列）引用 0→1.0、起始页 Transformer,RNN→序列**（批 2b 生效）；A04 0.5→1.0；A03、A09 起始页多出同名新页（RAG,Retrieval / DeepSeek,deepseek）但引用不变。分类型：alias 12 题 1.00/1.00、semantic 8 题 0.94/1.00、multi_entity 4 题 1.00/1.00、short_word 4 题 1.00/1.00、not_in_kb 8 题全拒。
+
+**质量待决（本票按模型判定保留，未二次清洗）**：补偿轮判定建页的词里有一批偏噪音的条目——宋体、导言、调剂、adherence、antidepressants、杭州、南京、ppt、测试、吞吐量、SESSION 等，已成为独立枢纽页（共 15 个新建 + 若干并入既有页的别名）。是否另开清洗票（阈值/词表/白名单）由用户决定。另：deepseek 页 degree=0（无出链无入链，唯一孤立页）；alias_index 冲突 40 条（同一归一化写法被多个页认领，如 github 三页），查询时按归一化命中先到者，暂无功能影响。
+
+**测试**：全仓 **529 passed**（基线 524 + 第 1 步 5 条）。
+
+**已知边界**：① 补偿轮只重判「失败批里的词」，没有对已成功批的结果做复查；② 若网关再次长时间抖动，补偿轮仍会逐词落到 still 清单（不阻断建库）；③ 本票按票面「能判定的词并入/剔除 groups」执行模型的 keep 判定，未做人工词表清洗；④ 原始笔记 SHA-256 21/21 未变（只读红线保持）。
 ---
 ## 建议节奏
 | 阶段 | Tickets | 产出 |

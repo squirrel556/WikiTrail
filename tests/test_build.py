@@ -291,3 +291,15 @@ def test_canonical_drift_classifies_renamed_and_unknown():
     assert {r["old"]: r["status"] for r in drift} == {"甲": "renamed", "丙": "unknown"}
     assert [r for r in drift if r["old"] == "甲"][0]["new"] == "乙"
     assert B._canonical_drift({}, groups) == []
+
+
+def test_refine_progress_line_shows_failed_batches():
+    """W21：进度行必须报出失败批与丢了多少词，不能只报「批全成」。"""
+    from kb_ingest.refine import RefineStats
+
+    ok = RefineStats(batches=4, ok_batches=4)
+    assert B._refine_progress_line(10, ok) == '精筛完成：10 组（4/4 批成功，0 批失败）'
+
+    bad = RefineStats(batches=85, ok_batches=24, failed_batches=61, failed_terms=1007)
+    line = B._refine_progress_line(287, bad)
+    assert '24/85 批成功' in line and '61 批失败含 1007 词' in line

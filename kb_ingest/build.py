@@ -42,7 +42,7 @@ from kb_ingest.aggregate import collect
 from kb_ingest.blocks import write_knowledge_pages
 from kb_ingest.generate import generate_pages
 from kb_ingest.index_table import DEFAULT_DB, build_index
-from kb_ingest.refine import merge_by_alias, refine_terms
+from kb_ingest.refine import compensate_failed, merge_by_alias, refine_terms
 from kb_ingest.render import fill_group_sources, render
 from kb_ingest.schema import RefinedGroup, WikiPage
 from kb_parser import parse_markdown
@@ -119,6 +119,19 @@ def estimate_cost(n_terms: int) -> tuple[int, int, float]:
     out_tok = n_terms * TOKENS_OUT_PER_TERM
     cost = in_tok / 1_000_000 * PRICE_IN_PER_M + out_tok / 1_000_000 * PRICE_OUT_PER_M
     return in_tok, out_tok, cost
+
+
+def _refine_progress_line(groups: int, stats) -> str:
+    """精筛阶段的一行账（W21）。
+
+    旧写法只报「85/85 批全成」，把「61 批失败、1007 个词消失」藏了起来——
+    统计口径必须能看见损失，否则零静默失败就是空话。
+    """
+    if not stats.failed_batches:
+        return (f"精筛完成：{groups} 组（{stats.ok_batches}/{stats.batches} 批成功，"
+                f"0 批失败）")
+    return (f"精筛完成：{groups} 组（{stats.ok_batches}/{stats.batches} 批成功，"
+            f"{stats.failed_batches} 批失败含 {stats.failed_terms} 词→已落盘待补）")
 
 
 def estimate_cost_generate(n_pages: int) -> tuple[int, int, float]:
@@ -300,10 +313,35 @@ def build(
         # ---------- 精筛 ----------
         t = time.time()
         kept, refine_stats = refine_terms(terms, progress=False)
-        progress(f"[3/{total}] 精筛完成：{len(kept)} 组（{refine_stats.ok_batches}/{refine_stats.batches} 批，"
-                 f"{time.time() - t:.0f}s，token {refine_stats.input_tokens + refine_stats.output_tokens:,}）")
+        progress(f"[3/{total}] {_refine_progress_line(len(kept), refine_stats)}，"
+                 f"{time.time() - t:.0f}s，token {refine_stats.input_tokens + refine_stats.output_tokens:,}")
+
+        # ---------- W21：失败批补偿（默认自动跑；批改小到 10 词重判一轮）----------
         if refine_stats.failed_batches:
-            progress(f"      ⚠ {refine_stats.failed_batches} 批判定失败，已记入 data/refine_failed.jsonl")
+            bad_terms = [t for record in refine_stats.failures for t in (record.get("terms") or [])]
+            in_tok, out_tok, cost = estimate_cost(len(bad_terms))
+            progress(f"      ⚠ {refine_stats.failed_batches} 批失败，{len(bad_terms)} 个词没有判定"
+                     f"（清单 data/refine_failed.jsonl）")
+            progress(f"      失败批补偿：{len(bad_terms)} 词按 10 词/批重判，"
+                     f"预计 {in_tok + out_tok:,} token（输入 {in_tok:,} / 输出 {out_tok:,}），约 {cost:.2f} 元")
+            ok_go = yes
+            if not yes:
+                answer = input("      继续跑失败批补偿？[Y/n] ").strip().lower()
+                ok_go = answer in ("", "y", "yes")
+            if ok_go:
+                t2 = time.time()
+                kept, comp_stats, still = compensate_failed(
+                    terms, bad_terms, kept=kept, cfg=None, progress=False)
+                progress(f"      补偿轮：重判 {comp_stats.batches} 批 → 补回 "
+                         f"{len(kept) - refine_stats.kept} 组，仍失败 {len(still)} 词"
+                         f"（{time.time() - t2:.0f}s，token "
+                         f"{comp_stats.input_tokens + comp_stats.output_tokens:,}）")
+                if still:
+                    progress(f"      ⚠ 仍判定失败 {len(still)} 词：{'、'.join(still[:10])}"
+                             f"{' …' if len(still) > 10 else ''}"
+                             f"（清单 data/refine_failed_still.jsonl）")
+            else:
+                progress("      已跳过补偿：失败批的词本轮建库缺失（不算静默，账已在上行）")
 
         # ---------- 归并 ----------
         groups, merges = merge_by_alias(kept)

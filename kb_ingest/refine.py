@@ -86,6 +86,12 @@ MERGE_MAX_TOKENS = 8000
 # 失败记录落盘位置（一行一批，便于人工翻看）
 FAILED_LOG = Path("data/refine_failed.jsonl")
 
+# W21：失败批补偿。失败批整批丢弃是「静默损失」——W15 重建 61/353 批失败，
+# 「序列」恰在第 1 个失败批里，从未拿到 keep/reject 判定，于是整页消失。
+# 补偿用更小的批（10 词/批）重判：批越大，一次 JSON 截断丢的词越多。
+COMPENSATION_BATCH_SIZE = 10
+COMPENSATION_LOG = Path("data/refine_failed_still.jsonl")
+
 # ============== 提示词（阶段一：精筛）==============
 # 写死在代码里而不是外部文件：提示词和 RefinedGroup 的字段是一体的，
 # 改字段不同步改提示词就会出问题，放在一起才不会漏。
@@ -170,6 +176,7 @@ class RefineStats:
     input_tokens: int = 0
     output_tokens: int = 0
     elapsed_s: float = 0.0
+    failed_terms: int = 0
     failures: list = field(default_factory=list)
 
 
@@ -366,6 +373,7 @@ def refine_terms(
         except Exception as exc:                     # noqa: BLE001
             # 一批失败不影响后面的批次：几批判不了不该让整轮白跑
             stats.failed_batches += 1
+            stats.failed_terms += len(batch)          # W21：失败批丢了多少词，账上必须有
             record = {"batch": idx, "terms": [t for t, _ in batch], "error": str(exc)}
             stats.failures.append(record)
             if failed_log:
@@ -379,6 +387,100 @@ def refine_terms(
 
     stats.elapsed_s = time.time() - t0
     return kept, stats
+
+
+def load_failed_terms(path: Path | None = FAILED_LOG) -> list[str]:
+    """从失败日志读出去重词表（保持首次出现顺序）。
+
+    W21 第 3 步用它把历史失败批（W15 的 61 批 1007 词）一次性捞出来重判；
+    build 的自动补偿则直接用本轮 stats.failures，不读这个文件——避免把
+    历史残留词混进一次新构建。
+    """
+    if path is None or not Path(path).exists():
+        return []
+    seen: set[str] = set()
+    out: list[str] = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        for term in record.get("terms") or []:
+            term = str(term).strip()
+            if term and term not in seen:
+                seen.add(term)
+                out.append(term)
+    return out
+
+
+def compensate_failed(
+    terms: dict[str, TermCandidate],
+    failed_terms: list[str],
+    *,
+    kept: dict[str, RefinedGroup] | None = None,
+    batch_size: int = COMPENSATION_BATCH_SIZE,
+    max_contexts: int = DEFAULT_CONTEXT_SEND,
+    cfg: dict | None = None,
+    progress: bool = True,
+    still_log: Path | None = COMPENSATION_LOG,
+) -> tuple[dict[str, RefinedGroup], RefineStats, list[str]]:
+    """把失败批的词用小批（默认 10 词）重判一轮。
+
+    参数 terms：候选词表（补偿需要上下文，词表里没有的词判不了）；
+    参数 failed_terms：要重判的词；
+    参数 kept：已成功判定的组（补偿成功的组会并进来）；
+    返回 (合并后的 kept, 补偿轮运行账, 仍失败的词)。
+
+    为什么必须留这个函数：失败批是「词直接消失」——没有 keep、没有 reject、
+    没有计数，页面上只看得到「85/85 批全成」，数据少了 1007 个词也无人察觉。
+    """
+    kept = dict(kept or {})
+    stats = RefineStats()
+    still: list[str] = []
+    if not failed_terms:
+        return kept, stats, still
+
+    if cfg is None:
+        from kb_llm import load_llm_config
+
+        cfg = load_llm_config()
+
+    usable = [t for t in failed_terms if t in terms]
+    missing = [t for t in failed_terms if t not in terms]
+    stats.failed_terms += len(missing)
+    still.extend(missing)
+
+    batches = [usable[i:i + batch_size] for i in range(0, len(usable), batch_size)]
+    t0 = time.time()
+    for idx, names in enumerate(batches, 1):
+        stats.batches += 1
+        batch = [(name, terms[name]) for name in names]
+        try:
+            groups, in_tok, out_tok = refine_batch(batch, cfg, max_contexts=max_contexts)
+            stats.ok_batches += 1
+            stats.input_tokens += in_tok
+            stats.output_tokens += out_tok
+            for g in groups:
+                kept[g.canonical] = g
+            stats.kept = len(kept)
+        except Exception as exc:                     # noqa: BLE001
+            stats.failed_batches += 1
+            stats.failed_terms += len(batch)
+            stats.failures.append({"batch": idx, "terms": names, "error": str(exc)})
+            still.extend(names)
+        if progress:
+            print(f"  补偿 {idx}/{len(batches)}  组 {stats.kept}  仍失败 {len(still)}  "
+                  f"token {stats.input_tokens + stats.output_tokens:,}")
+
+    stats.elapsed_s = time.time() - t0
+    if still_log and still:
+        still_log.parent.mkdir(parents=True, exist_ok=True)
+        still_log.write_text(json.dumps({"count": len(still), "terms": still},
+                                        ensure_ascii=False, indent=2), encoding="utf-8")
+    return kept, stats, still
 
 
 def _norm(term: str) -> str:

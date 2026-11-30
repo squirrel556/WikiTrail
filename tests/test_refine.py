@@ -344,3 +344,64 @@ def test_validate_normal_alias_untouched():
     }], "rejected": []}, ensure_ascii=False)
     groups = _validate_groups(content, ["RAG"])
     assert groups[0].aliases == ["检索增强生成"]
+
+
+# ---------- W21：失败批补偿 ----------
+
+def test_stats_counts_failed_terms(monkeypatch):
+    """失败批必须记账：批数 + 丢了多少词（W15 的 1007 词就是这么消失的）。"""
+    def _boom(batch, cfg, **kw):
+        raise RuntimeError('重试 3 次仍失败：JSONDecodeError')
+
+    monkeypatch.setattr(R, 'refine_batch', _boom)
+    kept, stats = R.refine_terms({'甲': _c('甲', 3), '乙': _c('乙', 2)}, batch_size=5, cfg={}, failed_log=None, progress=False)
+    assert kept == {}
+    assert stats.failed_batches == 1
+    assert stats.failed_terms == 2
+    assert stats.failures[0]['terms'] == ['甲', '乙']
+
+
+def test_load_failed_terms_reads_dedupes_and_keeps_order(tmp_path):
+    log = tmp_path / 'failed.jsonl'
+    log.write_text(
+        '{"batch": 1, "terms": ["序列", "优势"], "error": "x"}\n'
+        'not json\n'
+        '{"batch": 2, "terms": ["优势", "指令"], "error": "y"}\n',
+        encoding='utf-8')
+    assert R.load_failed_terms(log) == ['序列', '优势', '指令']
+    assert R.load_failed_terms(tmp_path / 'nope.jsonl') == []
+
+
+def test_compensate_merges_successes_and_reports_still(tmp_path, monkeypatch):
+    calls = []
+
+    def _fake_batch(batch, cfg, **kw):
+        names = [name for name, _ in batch]
+        calls.append(names)
+        if '乙' in names:
+            raise RuntimeError('还是不行')
+        return [RefinedGroup(canonical=names[0], type='concept', definition='定义',
+                             aliases=[], links=[], confidence=0.9)], 7, 3
+
+    monkeypatch.setattr(R, 'refine_batch', _fake_batch)
+    terms = {'甲': _c('甲', 3), '乙': _c('乙', 2), '丙': _c('丙', 1)}
+    kept, stats, still = R.compensate_failed(
+        terms, ['甲', '丙', '乙'], kept={}, batch_size=2, cfg={}, progress=False,
+        still_log=tmp_path / 'still.jsonl')
+    assert calls == [['甲', '丙'], ['乙']]          # 小批重判，顺序保持
+    assert sorted(kept) == ['甲']                   # 第一批成功（假批只回 canonical=首个词），乙单独一批失败
+    assert still == ['乙']
+    assert stats.failed_terms == 1
+    assert '乙' in (tmp_path / 'still.jsonl').read_text(encoding='utf-8')
+
+
+def test_compensate_skips_terms_without_context(tmp_path, monkeypatch):
+    monkeypatch.setattr(R, 'refine_batch',
+                        lambda batch, cfg, **kw: ([RefinedGroup(
+                            canonical=batch[0][0], type='concept', definition='定义',
+                            aliases=[], links=[], confidence=0.9)], 1, 1))
+    kept, stats, still = R.compensate_failed(
+        {'甲': _c('甲', 3)}, ['甲', '幽灵词'], kept={}, cfg={}, progress=False, still_log=None)
+    assert still == ['幽灵词']       # 词表里没有上下文，判不了，如实列出
+    assert stats.failed_terms == 1
+    assert stats.batches == 1        # 只有甲进批，幽灵词直接进清单
