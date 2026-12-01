@@ -40,6 +40,7 @@ from pathlib import Path
 
 from kb_ingest.aggregate import collect
 from kb_ingest.blocks import write_knowledge_pages
+from kb_ingest.domains import DOMAINS, effective_domain, label_of, list_domains
 from kb_ingest.generate import generate_pages
 from kb_ingest.index_table import DEFAULT_DB, build_index
 from kb_ingest.refine import compensate_failed, merge_by_alias, refine_terms
@@ -242,6 +243,108 @@ def _parse_notes(src: Path, notes: list[tuple[str, str]]) -> list:
     return docs
 
 
+# ============== 领域登记（W22）==============
+# 为什么落在 <wiki-out>/domain.json 而不是项目 data/ 或源目录别处：
+#   1. 领域是**这个库**的属性，跟着产物走才不会被「换个项目就丢了」；
+#   2. 源笔记目录是只读红线（渲染只写 _wiki），所以只能写进 _wiki 这个产物目录；
+#   3. 精筛、补偿轮、--rebuild 必须读到同一份 (categories, note)——红线 3。
+DOMAIN_FILE = "domain.json"
+
+
+def _load_domain_file(wiki_out: Path) -> tuple[list[str] | None, str]:
+    """读 <wiki-out>/domain.json；不存在/坏了都返回 (None, "")，不阻断建库。"""
+    path = Path(wiki_out) / DOMAIN_FILE
+    if not path.exists():
+        return None, ""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None, ""
+    if not isinstance(payload, dict):
+        return None, ""
+    cats = [str(c).strip() for c in payload.get("categories") or [] if str(c).strip()]
+    note = str(payload.get("note") or "").strip()
+    return (cats or None), note
+
+
+def _save_domain_file(wiki_out: Path, categories: list[str], note: str) -> Path:
+    """把领域登记落盘（唯一的写入口：CLI 给了才写）。"""
+    path = Path(wiki_out) / DOMAIN_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "categories": list(categories),
+        "note": note,
+        "set_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+def resolve_domain(
+    wiki_out: Path,
+    *,
+    categories: list[str] | None = None,
+    note: str = "",
+    progress=print,
+) -> str | None:
+    """决定本次建库用哪份领域文本（三分支，见 W22 任务书 §1.4）。
+
+    1. 命令行给了 → 用它，并落盘 domain.json；
+    2. 没给但 domain.json 存在 → 复用，并打印「沿用已登记领域」；
+    3. 都没有 → 按现状跑（无领域），打印一行建议。
+
+    返回：喂给精筛的领域文本，None 表示没登记（提示词与旧版逐字节一致）。
+    抛 ValueError：类目 id 不认识（来自 domains.effective_domain，列出合法 id）。
+    """
+    if categories or (note or "").strip():
+        cats = list(categories) if categories else ["custom"]
+        text = effective_domain(cats, note)
+        _save_domain_file(wiki_out, cats, note)
+        labels = "、".join(label_of(c) for c in cats)
+        suffix = f"（补充：{note.strip()}）" if (note or "").strip() else ""
+        progress(f"[领域] 已登记：{labels}{suffix}")
+        return text
+
+    file_cats, file_note = _load_domain_file(wiki_out)
+    if file_cats or file_note:
+        text = effective_domain(file_cats or ["custom"], file_note)
+        labels = "、".join(label_of(c) for c in (file_cats or ["custom"]))
+        progress(f"[领域] 沿用已登记领域：{labels}（{file_note or '无补充'}）")
+        return text
+
+    progress("[领域] 未登记领域，按现状跑（噪音判定拿不到先验）；"
+             "建议用 --category 登记知识库领域，噪音判定会更准")
+    return None
+
+
+def _prompt_categories(prompt=input, echo=print) -> list[str] | None:
+    """TTY 下的交互式类目选择：打印带序号表，让用户输「1,4,5」。回车跳过 = custom。
+
+    只在 stdin 是 TTY 且没给 --category 且没带 --yes 时调用——
+    脚本/自动化场景不能卡在 input() 上。
+    """
+    echo("请选择知识库领域（可多选，输入序号如 1,4,5；直接回车 = 其他/自定义）：")
+    for idx, (cid, label) in enumerate(list_domains(), 1):
+        echo(f"  {idx}. {label}（{cid}）")
+    try:
+        raw = prompt("      序号：").strip()
+    except (EOFError, KeyboardInterrupt):
+        return None
+    ids: list[str] = []
+    for part in raw.replace("，", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if part.isdigit():
+            idx = int(part)
+            if 1 <= idx <= len(DOMAINS):
+                cid = list(DOMAINS)[idx - 1]
+                if cid not in ids:
+                    ids.append(cid)
+        elif part in DOMAINS and part not in ids:
+            ids.append(part)
+    return ids or None
+
+
 def build(
     source: Path,
     wiki_out: Path,
@@ -252,6 +355,8 @@ def build(
     with_bodies: bool = True,
     db_path: Path = DEFAULT_DB,
     work_dir: Path = DEFAULT_WORK_DIR,
+    categories: list[str] | None = None,
+    domain_note: str = "",
     progress=print,
 ) -> BuildStats:
     """跑完整条建库链，返回统计。
@@ -264,13 +369,19 @@ def build(
     参数 with_bodies：跑正文生成阶段（默认开）。关掉时页面只有一句话定义，
         产物与 T5b 接入前完全一致——留给「不想花这笔钱」的场景；
     参数 db_path：索引库位置（库外）；
-    参数 work_dir：中间产物目录（默认项目内 data/）。
+    参数 work_dir：中间产物目录（默认项目内 data/）；
+    参数 categories：知识库领域类目 id（W22，可多选）；None 表示没在命令行给，
+        此时复用 <wiki_out>/domain.json，再没有就按无领域跑；
+    参数 domain_note：领域补充描述（与 categories 一起登记并落盘）。
     """
     stats = BuildStats()
     t0 = time.time()
     state_path = work_dir / "build_state.json"
     groups_file = work_dir / "refined_groups.json"
     total = 6 if with_bodies else 5  # 阶段总数：默认 6（正文生成占一阶段），--no-bodies 时 5
+
+    # W22：领域必须在精筛之前定下来（精筛、补偿轮、重建共用同一份）
+    domain = resolve_domain(wiki_out, categories=categories, note=domain_note, progress=progress)
 
     notes = _read_notes(source)
     stats.notes = len(notes)
@@ -312,7 +423,7 @@ def build(
 
         # ---------- 精筛 ----------
         t = time.time()
-        kept, refine_stats = refine_terms(terms, progress=False)
+        kept, refine_stats = refine_terms(terms, progress=False, domain=domain)
         progress(f"[3/{total}] {_refine_progress_line(len(kept), refine_stats)}，"
                  f"{time.time() - t:.0f}s，token {refine_stats.input_tokens + refine_stats.output_tokens:,}")
 
@@ -331,7 +442,7 @@ def build(
             if ok_go:
                 t2 = time.time()
                 kept, comp_stats, still = compensate_failed(
-                    terms, bad_terms, kept=kept, cfg=None, progress=False)
+                    terms, bad_terms, kept=kept, cfg=None, progress=False, domain=domain)
                 progress(f"      补偿轮：重判 {comp_stats.batches} 批 → 补回 "
                          f"{len(kept) - refine_stats.kept} 组，仍失败 {len(still)} 词"
                          f"（{time.time() - t2:.0f}s，token "
@@ -489,6 +600,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="生成枢纽页正文（默认开；每页一次 LLM 调用，有独立费用门）")
     parser.add_argument("--no-bodies", dest="with_bodies", action="store_false",
                         help="跳过正文生成，页面只有一句话定义（省 token）")
+    # W22：领域登记。不给就沿用 <wiki-out>/domain.json，再没有就按无领域跑。
+    parser.add_argument("--category", default=None,
+                        help="知识库领域类目，逗号分隔（如 tech,ops；建议 ≤3）。"
+                             "可选：" + "、".join(DOMAINS))
+    parser.add_argument("--domain-note", default="",
+                        help="领域补充描述（如「LLM/Agent 应用开发笔记，偏工程实践」）")
     args = parser.parse_args(argv)
 
     src = Path(args.source)
@@ -497,8 +614,18 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     out = Path(args.wiki_out) if args.wiki_out else src / "_wiki"
+
+    # 类目解析：命令行优先；没给且是 TTY（且没 --yes）就交互问一次——
+    # 交互结果同样是"命令行给的值"，会落盘（下次自动沿用）。
+    categories: list[str] | None = None
+    if args.category:
+        categories = [c.strip() for c in args.category.replace("，", ",").split(",") if c.strip()]
+    elif not args.domain_note and not args.yes and sys.stdin.isatty():
+        categories = _prompt_categories()
+
     build(src, out, rebuild=args.rebuild, limit=args.limit, yes=args.yes,
-          with_bodies=args.with_bodies, db_path=Path(args.db), work_dir=Path(args.work_dir))
+          with_bodies=args.with_bodies, db_path=Path(args.db), work_dir=Path(args.work_dir),
+          categories=categories, domain_note=args.domain_note)
     return 0
 
 

@@ -145,6 +145,88 @@ SYSTEM_PROMPT = """你是知识库编辑。用户会给你一批从笔记里抽�
 输入里的每个词都必须出现一次，一个都不能漏：要建页的进 groups（canonical 或 aliases），
 不建页的词原样抄进 rejected 数组。rejected 里只放本次输入的原词，不要解释、不要改写。"""
 
+# ============== 领域注入（W22：噪音判定要有"这个库是干什么的"做先验）==============
+# 为什么把领域塞进精筛提示词而不是另做一个过滤器：
+#   「杭州」该不该建页，取决于这个库是导游库还是技术库——这是语义判断，
+#   程序侧的词表/度数阈值都判不了（红线：不做硬规则）。领域只是让模型
+#   多知道一件事：这个库大概率在讲什么。取舍仍然由模型按上下文做。
+#
+# 拆成三段常量而不是一整段模板：
+#   1) 通用噪音框架与领域无关，任何库都适用（A 类永远不建页 / B 类看角色）；
+#   2) 领域清单是"先验"，由 domains.effective_domain 拼好传进来；
+#   3) 三段按固定顺序插在【要建页的】之前。
+_NEVER_PAGE = """【什么永远不建页】
+- 口水话、语气词、连接词、指代词（这个、那些、然后、其实）
+- 占位式的人名地名（张三、李四、某某、示例、XXX）
+- 页面骨架词（正文、图片、标签、标题、作者）
+- 纯编号、乱码、被切碎的片段
+
+【什么算建页】先问一个问题：这个词在这条笔记里，是被专门讲的东西，还是顺带提了一嘴？
+- 被笔记专门讲的 → 建页。哪怕它不在下面的领域清单里（技术笔记专讲「杭州数据中心选址」，杭州也要建页）。
+- 顺带提了一嘴的 → 不建页。哪怕它在领域清单里。
+- 工具名、网站名、平台名、软件名，笔记在介绍它、对比它、评价它的（「Coursera 和 Udemy 怎么选」「用 Obsidian 做双链笔记」），就是干货——读者就会想查它是什么，不能当噪音。但顺带提到「用 ppt 做了个汇报」，ppt 不是论述对象，不算。
+- 只出现一次的型号、指标、人名、机构名、文件名，出现次数少不代表不重要。
+
+"""
+
+# 【本库领域】段：精筛与审计共用同一段措辞（不另写一套，避免两边跑偏）。
+_DOMAIN_SCOPE = """【本库领域】
+这个知识库的用途：{domain}
+上面的领域清单只是先验，告诉你这个库大概率在讲什么，不是硬名单。"""
+
+
+def _build_system_prompt(domain: str | None = None) -> str:
+    """拼精筛的系统提示词：domain 为空时**必须**与 SYSTEM_PROMPT 逐字节一致。
+
+    为什么把"空领域"做成同一份常量而不是另写一份：
+      提示词的每个字都影响 1,600 个词的判定结果，两份文本会悄悄漂移
+      （改了一处忘另一处），比对评测时又说不清是谁的影响。
+      测试 test_build_system_prompt_none_matches_legacy 钉住这一点。
+
+    参数 domain：domains.effective_domain 拼好的领域文本；None/空串表示没登记领域。
+    """
+    if not (domain or "").strip():
+        return SYSTEM_PROMPT
+    # 用 chr(10) 拼空行：正文里直接写转义换行会被某些工具链吃掉（实测踩过）
+    block = _NEVER_PAGE + _DOMAIN_SCOPE.format(domain=domain.strip()) + chr(10) * 2
+    return SYSTEM_PROMPT.replace("【要建页的】", block + "【要建页的】", 1)
+
+
+# ============== 提示词（噪音审计：给已建成的库重判一遍）==============
+# 与精筛同源：领域段落用同一份 _DOMAIN_SCOPE，判断框架同源（A 类/B 类）。
+# 区别只在输出：审计不改库，只产出 keep/noise/unsure + 一句理由。
+NOISE_AUDIT_PROMPT = """你是知识库审校。用户会给你一批已经建成的枢纽页（词条名 + 一句话定义 +
+来源篇数 + 链接数），请判断每个词条是不是这个知识库该有的页面。
+
+判断分两类：
+- 通用噪音（与领域无关）：口水话、语气词、指代词、占位式人名地名（张三/示例/XXX）、
+  页面骨架词（正文/图片/标签/标题/作者）、纯编号或切碎片段 → noise。
+- 顺带提及：有信息量，但不是笔记的论述对象 → noise。判断依据是它在笔记里的角色，
+  不是它属于哪一类词：被笔记专门讲过的就 keep（哪怕平时是背景词）；
+  只是顺带提了一嘴的就 noise（哪怕是常见名词）。
+- 工具名、网站名、平台名、软件名：笔记在介绍、对比、评价它 → keep（读者就想查它）；
+  只是用它做了别的事 → noise。
+- 出现次数少、来源篇数少，**不能**作为判 noise 的理由。
+
+{{DOMAIN}}
+
+输出要求：
+- 每个词条一行 JSON，字段固定：canonical、verdict（keep|noise|unsure）、reason。
+- reason 一句话，必须点出是哪条规则让你这么判（例如「顺带提到出差地点，不是论述对象」）。
+  不许只写「出现次数少」「是地名」这类结论。
+- 拿不准就写 unsure（按 keep 处理，宁多勿杀）。
+
+只输出一个 JSON 对象，形如：
+{"items":[
+ {"canonical":"杭州","verdict":"noise","reason":"技术笔记里只是顺带提到出差地点，不是论述对象"},
+ {"canonical":"序列","verdict":"keep","reason":"被笔记专门讲过数学定义与常见类型"}
+]}"""
+
+
+def build_noise_prompt(domain: str) -> str:
+    """把领域段落填进审计提示词（审计没有领域就没有意义，调用方负责拦住空领域）。"""
+    return NOISE_AUDIT_PROMPT.replace("{{DOMAIN}}", _DOMAIN_SCOPE.format(domain=domain.strip()))
+
 # ============== 提示词（阶段二：全局归并）==============
 # 只送词名，不送上下文——这一步只判"谁和谁是一组"，不需要重读上下文。
 #
@@ -287,6 +369,7 @@ def refine_batch(
     *,
     max_contexts: int = DEFAULT_CONTEXT_SEND,
     max_retries: int = MAX_RETRIES,
+    domain: str | None = None,
 ) -> tuple[list[RefinedGroup], int, int]:
     """精筛一批词，返回 (组列表, 输入 token, 输出 token)。
 
@@ -302,7 +385,9 @@ def refine_batch(
     in_tok = out_tok = 0
 
     for attempt in range(1, max_retries + 1):
-        messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user_text}]
+        # W22：domain 为空时与旧提示词逐字节一致（_build_system_prompt 的硬保证）
+        messages = [{"role": "system", "content": _build_system_prompt(domain)},
+                    {"role": "user", "content": user_text}]
         if last_error:
             messages.append({
                 "role": "user",
@@ -335,6 +420,7 @@ def refine_terms(
     cfg: dict | None = None,
     failed_log: Path | None = FAILED_LOG,
     progress: bool = True,
+    domain: str | None = None,
 ) -> tuple[dict[str, RefinedGroup], RefineStats]:
     """逐批精筛，返回 ({canonical: 组}, 运行账)。
 
@@ -363,7 +449,8 @@ def refine_terms(
     for idx, batch in enumerate(batches, 1):
         stats.batches += 1
         try:
-            groups, in_tok, out_tok = refine_batch(batch, cfg, max_contexts=max_contexts)
+            groups, in_tok, out_tok = refine_batch(
+                batch, cfg, max_contexts=max_contexts, domain=domain)
             stats.ok_batches += 1
             stats.input_tokens += in_tok
             stats.output_tokens += out_tok
@@ -426,6 +513,7 @@ def compensate_failed(
     cfg: dict | None = None,
     progress: bool = True,
     still_log: Path | None = COMPENSATION_LOG,
+    domain: str | None = None,
 ) -> tuple[dict[str, RefinedGroup], RefineStats, list[str]]:
     """把失败批的词用小批（默认 10 词）重判一轮。
 
@@ -459,7 +547,9 @@ def compensate_failed(
         stats.batches += 1
         batch = [(name, terms[name]) for name in names]
         try:
-            groups, in_tok, out_tok = refine_batch(batch, cfg, max_contexts=max_contexts)
+            # 补偿轮必须用同一份领域：否则小批重判会换一套标准（W22 红线 3）
+            groups, in_tok, out_tok = refine_batch(
+                batch, cfg, max_contexts=max_contexts, domain=domain)
             stats.ok_batches += 1
             stats.input_tokens += in_tok
             stats.output_tokens += out_tok

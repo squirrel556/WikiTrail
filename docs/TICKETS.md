@@ -1777,6 +1777,56 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 **测试**：全仓 **529 passed**（基线 524 + 第 1 步 5 条）。
 
 **已知边界**：① 补偿轮只重判「失败批里的词」，没有对已成功批的结果做复查；② 若网关再次长时间抖动，补偿轮仍会逐词落到 still 清单（不阻断建库）；③ 本票按票面「能判定的词并入/剔除 groups」执行模型的 keep 判定，未做人工词表清洗；④ 原始笔记 SHA-256 21/21 未变（只读红线保持）。
+## W22 · 领域感知的噪音页判定（领域进精筛 + 只读审计）（✅ 已完成 2026-12-01，V2 整改第 23 票）
+
+**票源**：W21 清账后库里多了一批「偏噪音但被模型判定建页」的枢纽页（宋体、导言、调剂、adherence、ppt、测试、杭州、南京…）。根因不是模型乱判，而是精筛提示词里没有任何「这个库是干什么用的」的先验——它只能按通用常识猜哪些词值得建页，于是把「五一旅游目的地」「考研调剂」这类被顺带提到的词也建成页。任务书 docs/W22-DOMAIN-NOISE.md 定方向：**领域只提供先验，判断全交模型，不做词表/度数阈值，不自动删除任何页**。
+
+**红线**（写进代码注释与文档）：①原始笔记只读；②不引入任何自动删除——审计只出报告，退役是另一张票；③领域随库持久化（<wiki-out>/domain.json），源目录其他位置禁写；④多领域冲突 keep 优先。
+
+**改动四处**
+
+1. **kb_ingest/domains.py（新）**：11 个预置类目（tech / product / ecommerce / ops / corporate / travel / medical / legal / finance / academic / custom），每类只写**正面清单** core（如 academic 明写「学习平台、教学工具、教育网站」——旧设计把它们当背景噪音）；effective_domain(categories, note) 拼成「【领域参考】这个知识库大概率在讲：…」+ 公共尾注（清单是参考不是硬名单，拿不准就保留）+ 多选冲突句「命中任一领域的核心实体即可建页…一律保留」+ 用户补充。空类目或仅 custom 且无描述 → None（按现状跑）。
+2. **kb_ingest/refine.py**：SYSTEM_PROMPT 改为 _build_system_prompt(domain) 生成——domain=None 时**逐字节等于旧常量**（有测试锁死，防回归）；非空时在【要建页的】前插入【什么永远不建页】【什么算建页】两段（「被笔记专门讲的→建页」「顺带提了一嘴的→不建页」「工具名/网站名/平台名在介绍/对比/评价它就是干货」「出现次数少不代表不重要」）与【本库领域】。domain 透传 refine_terms → refine_batch → compensate_failed（补偿轮必须用同一份领域，否则小批重判会换一套标准）。
+3. **kb_ingest/build.py**：CLI 加 --category（逗号分隔，建议 ≤3）与 --domain-note；读取顺序 = 命令行 → <wiki-out>/domain.json 复用（打印「沿用已登记领域」）→ 都没有则按现状跑并打印建议行；TTY 且未给 --category 且非 --yes 时打印带序号的类目表让用户选。领域随库落盘（categories/note/set_at），下次建库不用再报。
+4. **kb_ingest/noise_audit.py（新）**：对**已建成**的库按领域重判一遍。只读打开（mode=ro），20 页/批，NOISE_AUDIT_PROMPT 逐页输出 {canonical, verdict: keep|noise|unsure, reason}，unsure 按 keep（宁多勿杀），模型漏掉的页补 unsure（不让页面悄悄消失），结果逐行写 data/noise_audit_report.jsonl。没有领域直接拒绝运行（return 2）——没有先验的审计只会退化成通用常识，容易误伤。
+
+**测试**：新增 tests/test_refine_domain.py（9 条）+ tests/test_noise_audit.py（4 条）= 13 条，含「None 逐字节一致」「护栏句都在且只注入一处」「领域透传到 refine_terms/compensate_failed」「任何类目不含『是噪音/通常是背景』这类排斥句」「审计不写库（前后 SHA-256 与 mtime 一致）」「模型漏页落 unsure」「无领域拒绝运行」。全仓 **542 passed**（基线 529 + 13）。
+
+**真跑审计（tech：LLM/Agent 应用开发笔记，332 页全量）**
+
+| 项 | 结果 |
+|---|---|
+| 汇总 | keep 268 / noise 40 / unsure 24（unsure 按 keep 保留） |
+| token | 86,829（预估 49,800，实际约 1.7×：推理 token 也算输出） |
+| 报告 | data/noise_audit_report.jsonl（332 行，一行一页，含 n_sources/n_links/reason） |
+
+验收逐条：
+
+| 词条 | 任务书预期 | 实测 | 说明 |
+|---|---|---|---|
+| 调剂 | noise | noise | 考研背景词，顺带提及 |
+| adherence / antidepressants | noise | noise | 医疗词，与本库无关 |
+| 测试 | noise | noise | 泛化动作词，不是论述对象 |
+| 序列 | keep | keep | 序列建模基础对象 |
+| DeepSeek / deepseek | keep | keep | 核心模型实体 |
+| 杭州 / 南京 | noise，且理由必须是「顺带提及/不是论述对象」 | noise | 理由分别为「仅列为五一旅游目的地」「仅作为目的地被顺带提到」，**没有**落在「次数少」或「地名」上 |
+| 宋体 | noise | **unsure** | 模型判「像 LaTeX 字体配置项，是否被专门讲不确定」→ 按 unsure 保留 |
+| 导言 | noise | **keep** | 模型判「LaTeX 文档结构的专门术语，属技术用法而非骨架词」 |
+| ppt | noise | **keep** | 模型判「笔记讨论生成/使用场景，属文档格式实体」 |
+| 微服务 | keep | 页面不存在 | W21 精筛就没建这页，报告里无此项 |
+
+三个未达标项（宋体 / 导言 / ppt）**没有调提示词去凑**：任务书要求判断全交模型，事后按期望结果改文案等于把模型判定换成词表。如实记录，留给退役票或人工处理。
+
+**领域敏感度复判（travel：五一出行攻略与景点笔记）**
+
+--limit 50 取的是 canonical 字节序前 50（ASCII 词条），杭州/南京 不在切片内，所以另做定向复判：杭州 → **keep**（「被专门列为五一热门旅游目的地，是出行攻略的论述对象」）、南京 → **keep**（「目的地笔记的核心实体」），调剂仍 noise。即同一页在不同领域下判定随先验翻转，这正是本票要的行为。
+
+**误伤检查（被判 noise 的工具/平台名，人工过目）**：Twitter（19 篇来源，但都只是「AutoCLI 读取内容的平台」）、YouTube、Medium、Windows、macOS、Word、Office、HTML（LaTeX 颜色取值）、Coding（泛化动作词）——理由均落在「未被专门介绍/评价」，符合提示词里「工具名在介绍对比评价时才是干货」的判据，判定可接受。工具名里也有被正确保留的：Node / Linux / Reddit / 百度 / 牛客 / latex 全部 unsure（按 keep 保留），Cookie / BROWSER 同。
+
+**已知边界**：① 审计只给结论不删页，页面退役、别名回收、alias_index 冲突清理都不在本票；② 判定与模型温度/上下文相关，同一批词重跑可能少量漂移（本次 temperature=0，仍未完全确定）；③ --limit 按 canonical 字节序切片，中文页要靠定向复判（已在报告里注明）；④ 领域只影响**建库**与**审计**两条路径，检索/导航/向量编码未改（避免一票改三处，效果难归因）。
+
+---
+
 ---
 ## 建议节奏
 | 阶段 | Tickets | 产出 |
