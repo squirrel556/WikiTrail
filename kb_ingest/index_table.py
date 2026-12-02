@@ -45,6 +45,9 @@ import sqlite3
 import sys
 from pathlib import Path
 
+# W23：重复页闸门要复用 refine 的归一函数（会去英文复数尾 s），不重写一份。
+# 注意别名：下面 :74 还有一个查询用的本地 _norm（只做去空白+小写），会覆盖同名 import。
+from kb_ingest.refine import _norm as _dup_norm
 from kb_ingest.render import DIR_BY_TYPE, _safe_filename
 from kb_ingest.schema import RefinedGroup
 
@@ -109,9 +112,29 @@ def build_index(
       223 条记录、重建不到 100 毫秒。增量要做 diff 与墓碑标记，复杂度远高于收益。
       等实体规模上万再考虑增量。
     """
-    conn = connect(db_path)
-    stats = {"pages": 0, "aliases": 0, "missing_pages": 0, "alias_conflicts": 0, "blocks": 0}
+    stats = {"pages": 0, "aliases": 0, "missing_pages": 0, "alias_conflicts": 0,
+             "blocks": 0, "duplicate_pages": 0}
+    # ---- 闸门（W23）：宁可建库失败，不可写出一库重复页 ----
+    # 为什么在函数体而不是 CLI 层：能直接吃 refined_groups.json 的入口有四个
+    # （build.py 的增量复用路径 + render.py / index_table.py / generate.py 的 CLI），
+    # 它们全部汇合到 build_index()。闸门放这里才管得住全部入口。
+    # 为什么必须在 with conn 之前（连 connect 都在闸门之后）：下面第一批语句就是
+    # DROP TABLE pages，DROP 之后再检查，原库已经没了——拒绝也救不回来；
+    # 顺带也避免被拒绝的建库在磁盘上留下一个空 db 文件。
+    duplicate_buckets: dict[str, list[str]] = {}
+    for canonical in groups:
+        duplicate_buckets.setdefault(_dup_norm(canonical), []).append(canonical)
+    duplicate_groups = [names for names in duplicate_buckets.values() if len(names) > 1]
+    if duplicate_groups:
+        duplicate_detail = "；".join(" / ".join(names) for names in duplicate_groups)
+        raise ValueError(
+            f"建库前发现 {len(duplicate_groups)} 组字面重复页：{duplicate_detail}"
+            "（_norm 归一后相同，必须合成一个枢纽页。检查 refined_groups.json 是否绕过归并）"
+        )
+    stats["duplicate_pages"] = 0
 
+    # 闸门通过后才打开（必要时创建）库文件：被拒绝的建库不该留下一个空 db。
+    conn = connect(db_path)
     with conn:
         conn.executescript("""
             DROP TABLE IF EXISTS pages;

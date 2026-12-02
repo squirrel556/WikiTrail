@@ -7,6 +7,9 @@
 #
 # 运行：.venv\Scripts\python.exe -m pytest tests/test_index_table.py -q
 
+import json
+import sqlite3
+
 from kb_ingest.index_table import MIN_COVER_RATIO, build_index, lookup, read_topology
 from kb_ingest.schema import RefinedGroup
 import pytest
@@ -157,3 +160,45 @@ def test_read_topology_missing_table_returns_none(tmp_path):
     conn.commit()
     conn.close()
     assert read_topology(db) is None
+
+
+def test_build_index_rejects_duplicate_canonicals(tmp_path):
+    """W23 闸门：_norm 归一后同名的两页必须拦在建库之前，不许写出一库重复页。"""
+    from kb_ingest import refine
+    from kb_ingest.index_table import _dup_norm
+
+    # 闸门必须用 refine 的归一函数（会去英文复数尾 s），不是本地查询用的 _norm
+    assert _dup_norm is refine._norm
+    groups = {"python": _g("python"), "Python": _g("Python")}
+    with pytest.raises(ValueError) as exc:
+        build_index(groups, tmp_path / "dup.db")
+    msg = str(exc.value)
+    assert "建库前发现 1 组字面重复页" in msg
+    assert "python" in msg and "Python" in msg
+    # connect 也在闸门之后：被拒绝的建库不该在磁盘上留下空 db
+    assert not (tmp_path / "dup.db").exists()
+
+
+def test_duplicate_gate_fires_before_drop(tmp_path):
+    """闸门必须在 DROP TABLE 之前：拒绝时旧库原封不动（行数不变）。"""
+    db = _db(tmp_path, BASE)
+    with sqlite3.connect(str(db)) as conn:
+        before = conn.execute("SELECT COUNT(*) FROM pages").fetchone()[0]
+    with pytest.raises(ValueError):
+        build_index({"python": _g("python"), "Python": _g("Python")}, db)
+    with sqlite3.connect(str(db)) as conn:
+        after = conn.execute("SELECT COUNT(*) FROM pages").fetchone()[0]
+    assert before > 0 and after == before
+
+
+def test_groups_loaded_from_file_bypassing_merge_are_rejected(tmp_path):
+    """W21 的教训：build 增量复用直接 _load_groups 不归并，闸门也要拦住这条路。"""
+    from kb_ingest import build as B
+
+    path = tmp_path / "refined_groups.json"
+    payload = {"count": 2, "groups": [_g("deepseek").model_dump(), _g("DeepSeek").model_dump()]}
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    groups = B._load_groups(path)
+    assert len(groups) == 2
+    with pytest.raises(ValueError, match="字面重复页"):
+        build_index(groups, tmp_path / "index.db")
