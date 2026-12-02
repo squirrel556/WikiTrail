@@ -405,3 +405,72 @@ def test_compensate_skips_terms_without_context(tmp_path, monkeypatch):
     assert still == ['幽灵词']       # 词表里没有上下文，判不了，如实列出
     assert stats.failed_terms == 1
     assert stats.batches == 1        # 只有甲进批，幽灵词直接进清单
+
+# ---------------- W23：归并出口不变量（重复页零容忍）----------------
+
+
+def _load_real_groups() -> dict[str, RefinedGroup]:
+    """读真实 refined_groups.json（data/ 不进 git，缺文件就跳过而不是失败）。"""
+    from pathlib import Path
+
+    path = Path("data/refined_groups.json")
+    if not path.exists():
+        pytest.skip("data/refined_groups.json 不存在")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    out: dict[str, RefinedGroup] = {}
+    for raw in payload["groups"]:
+        group = RefinedGroup(**raw)
+        out[group.canonical] = group
+    return out
+
+
+def test_merge_by_alias_real_data_has_no_duplicate_canonicals():
+    """真实 332 组跑一遍：输出的 canonical 归一后必须互不相同。"""
+    groups = _load_real_groups()
+    merged, records = merge_by_alias(groups)
+    norms = [R._norm(name) for name in merged]
+    assert len(norms) == len(set(norms)), "归并后仍有字面重复页"
+    assert len(merged) <= len(groups)         # 归并只减不增；W23 阶段一之后真实数据已无重复对，允许相等
+    # 记录里每一组的 merged 词不得再作为 canonical 出现
+    aliases_of_removed = {w for rec in records for w in rec["merged"]}
+    assert not (aliases_of_removed & set(merged))
+
+
+def test_merge_by_alias_real_data_is_idempotent():
+    """merge(merge(x)) == merge(x)：第二次不该再动任何页。"""
+    groups = _load_real_groups()
+    once, _ = merge_by_alias(groups)
+    twice, records = merge_by_alias(once)
+    assert records == []
+    assert {k: v.model_dump() for k, v in twice.items()} == {k: v.model_dump() for k, v in once.items()}
+
+
+def test_merge_by_alias_merges_case_variants_into_one_page():
+    groups = {"python": _g("python", conf=0.6), "Python": _g("Python", conf=0.9)}
+    merged, records = merge_by_alias(groups)
+    assert len(merged) == 1
+    assert records == [{"main": "Python", "merged": ["python"]}]
+
+
+def test_assert_no_duplicate_canonicals_reports_both_spellings():
+    """断言函数本身：报原词，不报 norm 键（norm 键照着搜库是搜不到的）。"""
+    with pytest.raises(ValueError) as exc:
+        R._assert_no_duplicate_canonicals({"python": _g("python"), "Python": _g("Python")})
+    message = str(exc.value)
+    assert "python" in message and "Python" in message
+    assert "1 组字面重复页" in message
+
+
+def test_assert_no_duplicate_canonicals_passes_on_clean_input():
+    R._assert_no_duplicate_canonicals({"python": _g("python"), "github": _g("github")})
+
+
+def test_alias_pointing_at_another_canonical_is_merged_not_raised():
+    """别名命中另一组时，merge_by_alias 会**合并**（union），不会产出重复页。
+
+    所以"构造会产出重复的输入"在 merge_by_alias 里是构造不出来的——它按 _norm
+    做并查集。真正的风险路径是绕过归并的写法（W21 的补偿合并），那才是断言要守的门。
+    """
+    groups = {"python": _g("python", aliases=["Python"]), "Python": _g("Python", conf=0.9)}
+    merged, _ = merge_by_alias(groups)
+    assert len(merged) == 1

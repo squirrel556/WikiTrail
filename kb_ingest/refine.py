@@ -666,6 +666,21 @@ def _fix_links(links: list[str], term: str, existing: dict[str, RefinedGroup]) -
     return out
 
 
+def _main_score(term: str, groups: dict[str, RefinedGroup]) -> float:
+    """页面标题的打分：模型置信度 + 写法偏好。
+
+    抽成独立函数是为了让 W23 修复脚本把「主词是怎么选出来的」列进报告
+    （tools/dedupe_index.py 的 merge_details.scores）；打分规则一字未改，
+    _pick_main 仍按它取最大值，所以归并行为与之前完全一致。
+    """
+    s = groups[term].confidence
+    if any("\u4e00" <= ch <= "\u9fff" for ch in term):
+        s += 0.10
+    elif term[:1].isupper():
+        s += 0.05
+    return s
+
+
 def _pick_main(members: list[str], groups: dict[str, RefinedGroup]) -> str:
     """从一组同义词里挑页面标题。
 
@@ -676,14 +691,33 @@ def _pick_main(members: list[str], groups: dict[str, RefinedGroup]) -> str:
     页面标题就成了全小写的 llm——技术上没错，但放进 Obsidian 图谱很难看。
     """
     def score(term: str) -> float:
-        s = groups[term].confidence
-        if any("\u4e00" <= ch <= "\u9fff" for ch in term):
-            s += 0.10
-        elif term[:1].isupper():
-            s += 0.05
-        return s
+        return _main_score(term, groups)
 
     return max(members, key=score)
+
+
+def _assert_no_duplicate_canonicals(merged: dict[str, RefinedGroup]) -> None:
+    """归并的硬不变量：任意两个 canonical 的 _norm 不得相等。
+
+    为什么在出口断言，而不是信调用方：W21 的补偿合并走的是**另一条路径**
+    （自己拼组、自己写 refined_groups.json），完全绕过了 merge_by_alias，
+    于是 merges 账本里记着 [LangChain, langchain]、groups 里两条却都还在，
+    最后索引里长出 21 组字面重复页（python/Python、deepseek/DeepSeek …）。
+    断言把错误暴露在第一次归并，而不是等到索引建完才发现。
+
+    错误消息列**原词**（python / Python），不是 norm 键——norm 键是 python，
+    照着它去库里搜是搜不到的，报原词才能直接定位。
+    """
+    buckets: dict[str, list[str]] = {}
+    for canonical in merged:
+        buckets.setdefault(_norm(canonical), []).append(canonical)
+    clashes = [names for names in buckets.values() if len(names) > 1]
+    if clashes:
+        detail = "；".join(" / ".join(names) for names in clashes)
+        raise ValueError(
+            f"归并输出里有 {len(clashes)} 组字面重复页：{detail}"
+            "（_norm 归一后相同，必须合成一个枢纽页）"
+        )
 
 
 def merge_by_alias(
@@ -773,6 +807,9 @@ def merge_by_alias(
     for term, g in list(merged.items()):
         redirected = [redirect.get(link, link) for link in g.links]
         merged[term] = g.model_copy(update={"links": _fix_links(redirected, term, merged)})
+    # 出口不变量（W23）：归并结果不允许出现字面重复页。宁可这里抛错，
+    # 也不要把 python/Python 这类同页异写带进索引。
+    _assert_no_duplicate_canonicals(merged)
     return merged, records
 
 
