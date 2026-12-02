@@ -109,8 +109,18 @@ def _page_texts(db_path) -> tuple[list, list, str]:
         #   只编码名字是实测失败的写法（见上），缺定义句时 definition 就是最近的替代。
         summary = r["summary"] if "summary" in r.keys() else ""
         body = (summary or "").strip() or r["definition"]
-        texts.append(" ".join(filter(None, [r["canonical"], *aliases, body])))
+        texts.append(page_encoding_text(r["canonical"], aliases, body))
     return names, texts, _digest_of(texts)
+
+
+def page_encoding_text(canonical: str, aliases: list, body: str) -> str:
+    """拼装一个页面的编码文本（正名 + 别名 + 定义句）。
+
+    W23：工具侧（tools/review_candidates.py）要按同一口径算相似度，
+    必须复用这个函数而不是另写一份——两边拼法一漂移，复核清单和线上检索
+    看的就不是同一个向量了。
+    """
+    return " ".join(filter(None, [canonical, *aliases, (body or "").strip()]))
 
 
 def _digest_of(texts: list) -> str:
