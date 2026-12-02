@@ -132,7 +132,7 @@ SYSTEM_PROMPT = """你是知识库编辑。用户会给你一批从笔记里抽�
 {"groups":[
  {"canonical":"大模型","aliases":["大语言模型","LLM"],"type":"concept","definition":"参数规模巨大、经海量语料训练的语言模型。","links":["RAG"],"confidence":0.9},
  {"canonical":"RAG","aliases":[],"type":"concept","definition":"先检索资料再生成回答的技术。","links":[],"confidence":0.85}
-],"rejected":["系统","工具"]}
+],"rejected":["进行","部分"]}
 
 字段规则：
 - canonical：这一组的主写法，会成为页面标题。选**本组里指称最具体、最能一眼认出是哪个东西**的原词，而不是出现次数最多的词——通名次数多是因为它被当成更大的范畴在用：「大语言模型」不要写成「模型」，「智能体」不要写成「Agent」，「幂指函数」不要写成「幂指」，反过来才对。同义写法全部放进 aliases
@@ -154,7 +154,10 @@ SYSTEM_PROMPT = """你是知识库编辑。用户会给你一批从笔记里抽�
 # 拆成三段常量而不是一整段模板：
 #   1) 通用噪音框架与领域无关，任何库都适用（A 类永远不建页 / B 类看角色）；
 #   2) 领域清单是"先验"，由 domains.effective_domain 拼好传进来；
-#   3) 三段按固定顺序插在【要建页的】之前。
+#   3) 登记了领域时，旧的【要建页的】【不要建页的】两段要被**整段替换掉**，
+#      不能只是往前插——那两段里写着「泛词：系统、工具…」，与新框架的
+#      「工具名/平台名是干货」直接打架，模型会两边都看到，判定摇摆
+#      （W22 审计实测：Windows/macOS/Office/Word/YouTube 全被判 noise）。
 _NEVER_PAGE = """【什么永远不建页】
 - 口水话、语气词、连接词、指代词（这个、那些、然后、其实）
 - 占位式的人名地名（张三、李四、某某、示例、XXX）
@@ -170,9 +173,9 @@ _NEVER_PAGE = """【什么永远不建页】
 """
 
 # 【本库领域】段：精筛与审计共用同一段措辞（不另写一套，避免两边跑偏）。
+# 注意不在这里重复「不是硬名单」——domains.COMMON_TAIL 已经说过一遍。
 _DOMAIN_SCOPE = """【本库领域】
-这个知识库的用途：{domain}
-上面的领域清单只是先验，告诉你这个库大概率在讲什么，不是硬名单。"""
+这个知识库的用途：{domain}"""
 
 
 def _build_system_prompt(domain: str | None = None) -> str:
@@ -187,9 +190,27 @@ def _build_system_prompt(domain: str | None = None) -> str:
     """
     if not (domain or "").strip():
         return SYSTEM_PROMPT
-    # 用 chr(10) 拼空行：正文里直接写转义换行会被某些工具链吃掉（实测踩过）
+    # 替换而不是插入：旧的两段里「泛词：系统、工具…」与新框架的「工具是干货」冲突。
     block = _NEVER_PAGE + _DOMAIN_SCOPE.format(domain=domain.strip()) + chr(10) * 2
-    return SYSTEM_PROMPT.replace("【要建页的】", block + "【要建页的】", 1)
+    return _replace_old_scope(SYSTEM_PROMPT, block)
+
+
+_OLD_SCOPE_HEAD = "【要建页的】"
+_OLD_SCOPE_TAIL = "【怎么判断】"
+
+
+def _replace_old_scope(prompt: str, block: str) -> str:
+    """把旧提示词里【要建页的】…【不要建页的】整段换成 block。
+
+    用头尾两处定位而不是整段字面匹配：中文引号与全角标点在编辑链路上
+    容易被改写，逐字匹配脆。找不到头或尾就报错，不静默留一半——
+    留一半等于新旧规则同时生效，正是这次要修的病。
+    """
+    head = prompt.find(_OLD_SCOPE_HEAD)
+    tail = prompt.find(_OLD_SCOPE_TAIL)
+    if head < 0 or tail < 0 or tail <= head:
+        raise ValueError("SYSTEM_PROMPT 结构变了：找不到【要建页的】到【怎么判断】的区段")
+    return prompt[:head] + block + prompt[tail:]
 
 
 # ============== 提示词（噪音审计：给已建成的库重判一遍）==============

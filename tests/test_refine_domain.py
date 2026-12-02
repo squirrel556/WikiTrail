@@ -48,9 +48,43 @@ def test_build_system_prompt_injects_domain_and_guardrails():
     assert "顺带提了一嘴" in prompt
     assert "工具名、网站名、平台名" in prompt
     assert "出现次数少不代表不重要" in prompt
-    # 插在【要建页的】之前，且【要建页的】只出现一次（replace 只换一处）
-    assert prompt.index("【什么永远不建页】") < prompt.index("【要建页的】")
-    assert prompt.count("【要建页的】") == 1
+    assert prompt.index("【什么永远不建页】") < prompt.index("【怎么判断】")
+
+
+def test_old_conflicting_scope_is_removed_when_domain_given():
+    """W22 补修：旧的【要建页的】【不要建页的】必须整段消失，不是被往前插。
+
+    旧段里写着「泛词：系统、工具…」，与新框架「工具名/平台名是干货」直接打架。
+    实测后果：Windows/macOS/Office/Word/YouTube 被判 noise。
+    """
+    prompt = R._build_system_prompt("技术研发库")
+    assert "【要建页的】" not in prompt
+    assert "【不要建页的】" not in prompt
+    # 旧的泛词清单不能再出现；但新框架里的「工具名」护栏要在
+    assert "泛词：系统、工具" not in prompt
+    assert "工具名、网站名、平台名" in prompt
+    # 结构完整性：从开头到【怎么判断】之后必须还在
+    assert prompt.startswith("你是知识库编辑")
+    assert "【怎么归组】" in prompt and "【输出】" in prompt
+
+
+def test_replace_old_scope_refuses_silent_half_swap():
+    """定位失败必须报错，不静默留一半——留一半等于新旧规则同时生效。"""
+    import pytest
+    with pytest.raises(ValueError):
+        R._replace_old_scope("没有这两个标记的文本", "x")
+    with pytest.raises(ValueError):
+        R._replace_old_scope("【怎么判断】在前面 【要建页的】在后面", "x")
+
+
+def test_domain_section_does_not_repeat_not_hard_list():
+    """「不是硬名单」只在 domains.COMMON_TAIL 说一次，领域段不重复。
+
+    走真实拼装路径（effective_domain 会带公共尾注），不走裸字符串。
+    """
+    from kb_ingest.domains import effective_domain
+    prompt = R._build_system_prompt(effective_domain(["tech"], None))
+    assert prompt.count("不是硬名单") == 1
 
 
 def test_noise_prompt_reuses_domain_section():
