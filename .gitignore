@@ -30,3 +30,4 @@ Thumbs.db
 .pytest_cache/
 .tmp_tests/
 .tmppytest/
+unused.db
