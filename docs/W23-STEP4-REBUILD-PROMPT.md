@@ -54,7 +54,7 @@ set(contents.keys()) == set(groups.keys())
 ## 第三步：索引重建
 
 ```
---source "/e/Obsidian Vault/LLMwiki"     ← 源笔记目录（只读）
+--source "E:/Obsidian Vault/小红书/Agent，抓20篇笔记"     ← 源笔记目录（只读，21 篇，已核实）
 ```
 
 顺序（不能颠倒）：
