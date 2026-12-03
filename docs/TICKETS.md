@@ -1825,6 +1825,30 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 
 **已知边界**：① 审计只给结论不删页，页面退役、别名回收、alias_index 冲突清理都不在本票；② 判定与模型温度/上下文相关，同一批词重跑可能少量漂移（本次 temperature=0，仍未完全确定）；③ --limit 按 canonical 字节序切片，中文页要靠定向复判（已在报告里注明）；④ 领域只影响**建库**与**审计**两条路径，检索/导航/向量编码未改（避免一票改三处，效果难归因）。
 
+## W23 · 重复页根治：归并出口不变量 + 索引闸门 + 存量修复 + 人工合并（✅ 已完成 2026-12-03，V2 整改第 24 票）
+
+**票源**：用户红线「一定不能有重复页，这些一定得融合到一个枢纽页」。索引库 332 页里有 21 组 _norm 字面重复（python/Python、github/GitHub/GItHub、deepseek/DeepSeek、codex/Codex、token/tool/policy/query 等）。根因不是 merge_by_alias 有 bug（实测 332→305 正确且幂等），而是 W21 补偿合并「只记账不执行」绕过了归并；另有 canonical 被别名污染（LangChain4j 被塞进 Langchain 的 aliases）。任务书 docs/W23-DEDUPE.md / docs/W23-EXECUTE-PROMPT.md / docs/W23-STEP2-PROMPT.md / docs/W23-STEP4-REBUILD-PROMPT.md 四份分批下达。
+
+**四批改动（每批独立验收，测试逐批累加）**：
+
+1. **归并出口不变量**（kb_ingest/refine.py）：merge_by_alias 返回前 _assert_no_duplicate_canonicals——按 _norm 分桶，>1 组抛 ValueError 并报原词。算法一行未改，断言是兜底；主防线在索引闸门。flaky 测试根治：真实数据测试改读 tests/fixtures/refined_groups_snapshot.json（不再读 data/ 活文件），build.py 的 groups 写盘改 .tmp+replace 原子替换。
+2. **索引写入闸门**（kb_ingest/index_table.py）：build_index 函数体内 DROP 之前先查重复 canonical——放函数内而不是 CLI 层，因为 build.py 增量复用路径（_load_groups 不归并）与 render/index_table/generate 三个 CLI 都直接进 build_index，函数体是所有入口的汇合点。
+3. **存量修复工具 tools/dedupe_index.py + tools/review_candidates.py**：repair（归并重跑 + 备份 refined_groups.pre_w23.json + 别名污染清理 + --manual-merges 人工语义合并 + 共享别名只报告不动）；review_candidates（只读库、复用 vectors 编码文本、输出 ≥阈值相似对清单供人工复核）。真实数据：332→307 组、_norm 重复 0、共享别名 0、人工合并 3 组（工具调用←Function、检索←Retrieval、布隆过滤器←Bloom/布隆）、别名清理 2 条。
+4. **正文迁移 + 索引重建**：migrate_page_contents 不重新生成正文（正文是花钱买的资产，合并只换页名）——主词已有正文保留、没有则取被并词综述最长迁移；_norm 归并旧键冗余丢弃并列清单；validate_contents_alignment 数量+键集双校验后才写盘。render→build_index→dry-run 清理 23 个陈旧文件（--prune-files 默认关）。
+
+**v10 事故与防呆（第三批执行中踩到，已修）**：第一轮重建时 --source 传了子目录（Agent，抓20篇笔记），fill_group_sources 产出**裸文件名** sources；检索层按 vault 根解析全部断链，36 题评测库内引用精确率从 98.21% 崩到 0%——检索/起始页/停步全部正常，只有证据材料化全军覆没。修复：①--source 改传笔记库根（E:/Obsidian Vault/小红书），sources 恢复带子目录前缀，15/15 可解析；②rebuild_index 加 sources 断链防呆（_unresolvable_sources 按 nav_adapter 同口径抽验，断链即 SystemExit）；③复跑 v10 评测全绿。教训：**索引建得对不对要用检索层的口径验，build 自己的验收（页数/重复/冲突）验不出 sources 断链**。
+
+**验收数字（v10 vs v9 基线，36 题真模型）**：库内引用精确率 98.21% 持平 ✅、命中率 100% ✅、决策命中 100% ✅、自洽率 96.4%→100% ✅、库外拒答 100% ✅、起始页 89.29% 持平、收敛 72.22% 持平、读页 32。分类型 alias/multi_entity/short_word 全 1.0，semantic 0.9375（B08 引 2 条 1 条落 gold 外，v8/v9 同款老毛病非新增回归）。索引：307 页、_norm 重复 0、alias_conflicts 40→0、missing_pages 0、孤立 0、综述非空 140。review_candidates ≥0.88 从 5 对降到 2 对（Bloom↔布隆 与两组 Langchain 消失；剩 子空间↔表示子空间 0.9111、labeler↔标注者 0.8881 两对真·人工复核候选，归人工判定票）。
+
+**第六步 create_if_missing 显式化**：主词缺失而配置未声明 create_if_missing（或显式 false）→ 报错，不再隐式新建页；显式 true 才允许（报告仍标 main_created）。data/manual_merges.json 已为布隆过滤器补上该字段。新建页是重写库结构的大动作，必须显式授权。
+
+**测试**：全仓 581 passed（基线 571 + 10：归并出口 3 条改写 + fixture 化 2、闸门、dedupe 工具 22 条、create_if_missing 3 条、sources 防呆 2 条）。
+
+**已知边界**：① 23 个陈旧页面文件在 dry-run 清单里等 --prune-files 逐类过目（17 个被并页旧拼写 SAFE、6 个 W17 unknown 孤儿、概念/Python.md 与概念/Java.md 是 entity 类型搬到实体目录后的旧产物）；② merges 账本有 10 个重复 main 与 1 条 W20 旧形状记录未清洗；③ 子空间↔表示子空间、labeler↔标注者 两对语义合并候选留人工判定；④ docs/ARCH-DIAGRAM-PROMPT.md 与 docs/architecture.svg 为用户自产文件，未入本票提交。
+
+---
+
+
 ---
 
 ---

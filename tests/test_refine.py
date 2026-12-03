@@ -410,12 +410,19 @@ def test_compensate_skips_terms_without_context(tmp_path, monkeypatch):
 
 
 def _load_real_groups() -> dict[str, RefinedGroup]:
-    """读真实 refined_groups.json（data/ 不进 git，缺文件就跳过而不是失败）。"""
+    """读真实数据的 fixture 快照（W23：不再直接读 data/ 下的活文件）。
+
+    为什么改：data/refined_groups.json 是会被建库流程写入的活文件，而 build
+    的写盘不是原子替换——后台重建与全仓 pytest 并发时，测试会读到半份 JSON
+    （JSONDecodeError）或写到一半的中间状态，表现为偶发红、单独跑必绿。
+    fixture 快照是冻结副本：内容与真实数据一致（拷贝时逐字节相等），但测试
+    不再依赖任何人碰它。真实数据变了，重拷一次即可。
+    """
     from pathlib import Path
 
-    path = Path("data/refined_groups.json")
+    path = Path(__file__).parent / "fixtures" / "refined_groups_snapshot.json"
     if not path.exists():
-        pytest.skip("data/refined_groups.json 不存在")
+        pytest.skip("fixture refined_groups_snapshot.json 不存在（从 data/refined_groups.json 拷贝一份）")
     payload = json.loads(path.read_text(encoding="utf-8"))
     out: dict[str, RefinedGroup] = {}
     for raw in payload["groups"]:

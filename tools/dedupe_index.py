@@ -238,8 +238,11 @@ def _norm_index(groups: dict[str, RefinedGroup]) -> dict[str, str]:
 def _manual_missing(groups: dict[str, RefinedGroup], merges: list[dict], owners: list[dict]) -> dict:
     """把配置里所有引用了不存在页的词按用途归组，供报错用（不静默跳过）。
 
-    例外（不算缺失）：主词不在现有页里、但被并词至少有一个存在——这时按配置里的
-    名字新建一页再把被并词并进去（配置写「取最完整的规范名为主词」就是这种用法）。
+    例外（不算缺失）：主词不在现有页里、但配置显式声明 create_if_missing: true
+    且被并词至少有一个存在——这时按配置里的名字新建一页再把被并词并进去
+    （配置写「取最完整的规范名为主词」就是这种用法）。
+    没声明 create_if_missing（或为 false）而主词缺失 → 报错：新建页是重写库结构
+    的大动作，必须显式授权，不能靠隐式行为（W23 第六步）。
     被并词一个都不存在时才算真缺失：那说明配置写错了词，没有依据可依。
     """
     by_norm = _norm_index(groups)
@@ -251,7 +254,8 @@ def _manual_missing(groups: dict[str, RefinedGroup], merges: list[dict], owners:
         missing_into.extend(w for w in absent if w not in missing_into)
         if _norm(item["main"]) in by_norm:
             continue
-        if not into or len(absent) == len(into):
+        explicit_create = item.get("create_if_missing") is True
+        if not explicit_create or not into or len(absent) == len(into):
             missing_mains.append(item["main"])
     missing_owners = [o["owner"] for o in owners if _norm(o["owner"]) not in by_norm]
     return {"主词（且无可依据的被并词）": missing_mains, "被并词": missing_into, "别名属主": missing_owners}
@@ -298,6 +302,7 @@ def apply_manual_merges(
 
         main_created = main_norm not in by_norm
         if main_created:
+            # 走到这里必然带 create_if_missing: true（否则 _manual_missing 已经拦下）。
             # 主词是配置里给的新名（比现有名更完整）：以身价最高的被并词拷贝出骨架，
             # 换掉正名后把其余被并词并进来。报告里 main_created 会标出来，不静默。
             seed = into[0]
@@ -399,10 +404,54 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if args.source is not None or args.prune_files:
-        print("3.3（索引重建）/ 3.4（页面文件清理）尚未启用："
-              "先确认 3.1 的主词选择与 3.2 的别名清理结果。", file=sys.stderr)
-        return 2
+
+    # ---- W23 第三批：--source 给了就只做「正文已对齐」的 3.3/3.4，不再重跑 repair ----
+    # （repair 已在前两批跑完：307 组落盘。重跑会在已修好的文件上再执行一遍并要求新备份。）
+    if args.source is not None:
+        groups, _ledger = load_groups(args.groups)
+        contents_path = args.groups.parent / "page_contents.json"
+        contents, _fp = load_contents(contents_path)
+        validate_contents_alignment(contents, groups)      # 不对齐就拒绝重建
+        wiki_out = args.wiki_out or Path(args.source) / "_wiki"
+
+        stats = rebuild_index(groups, contents, db_path=args.db,
+                              wiki_out=wiki_out, source=args.source)
+        stale = stale_page_files(groups, wiki_out)
+        deleted = prune_stale_files(groups, wiki_out, args.db,
+                                    actually_delete=args.prune_files)
+
+        report = {
+            "step": "steps_3_4_index_rebuild",
+            "groups_count": len(groups),
+            "contents_count": len(contents),
+            "wiki_out": str(wiki_out),
+            "notes_scanned": stats["notes"],
+            "render_stats": stats.get("render_stats", {}),
+            "index_stats": stats["index_stats"],
+            "stale_files": stale,
+            "pruned_files": deleted,
+            "index_rebuilt": True,
+        }
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        merged_report = {}
+        if args.out.exists():
+            try:
+                merged_report = json.loads(args.out.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                merged_report = {}
+        merged_report.update(report)
+        args.out.write_text(json.dumps(merged_report, ensure_ascii=False, indent=2),
+                             encoding="utf-8")
+
+        idx = report["index_stats"]
+        print(f"索引重建：{idx['pages']} 页 / aliases {idx['aliases']} / "
+              f"alias_conflicts {idx['alias_conflicts']} / missing_pages {idx['missing_pages']}")
+        print(f"页面文件清理：{'已删 ' + str(len(deleted)) + ' 个' if args.prune_files else 'dry-run，' + str(len(stale)) + ' 个待删（--prune-files 才真删）'}")
+        for rel in (deleted or stale):
+            print(f"  - {rel}")
+        print(f"报告：{args.out}")
+        return 0
+
     try:
         report = repair(args.groups, args.out, manual_path=args.manual_merges, force=args.force)
     except FileExistsError as exc:
@@ -427,6 +476,314 @@ def main(argv: list[str] | None = None) -> int:
     print(f"备份：{report['backup']}")
     print(f"报告：{args.out}")
     return 0
+
+
+
+
+# ============== W23 第三批 · 正文迁移（3.3 的前置，零模型调用） ==============
+# 为什么不重新生成：正文是花钱买的资产（W20/W21 两次生成），合并只是换页名，
+# 正文本身不该变。重新生成会花 307 次模型调用，还会改掉 v9 的评测基线（98.21%）
+# 是在现有正文上测的）——正文一变，所有对比都失效。
+#
+# 数据形状：page_contents.json = {"fingerprint", "count", "items": [WikiPage...]}，
+# items 是 list（按 canonical 键对不上账），迁移前先按 canonical 建索引。
+# 指纹只哈希源笔记（build._fingerprint），正文迁移不碰笔记，指纹保持不变，
+# 建库时缓存按同一指纹复用——这是允许的：正文内容变了，但页集与正文是自洽的。
+
+from kb_ingest.schema import WikiPage
+
+
+def load_contents(path: Path) -> tuple[dict[str, WikiPage], str]:
+    """读 page_contents.json，返回（canonical -> WikiPage, 指纹）。
+
+    items 是 list（build 写盘时用 list 保序），这里按 canonical 建索引；
+    canonical 重复属于数据损坏（W23 闸门会拦），此处直接以重复为错误。
+    """
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    items: list[dict] = list(payload.get("items") or [])
+    contents: dict[str, WikiPage] = {}
+    for raw in items:
+        page = WikiPage.model_validate(raw)
+        if page.canonical in contents:
+            raise ValueError(f"page_contents 里 canonical 重复：{page.canonical}")
+        contents[page.canonical] = page
+    return contents, str(payload.get("fingerprint") or "")
+
+
+def _manual_merge_specs(merges: list[dict]) -> list[dict]:
+    """从 merges 账本里取人工合并组：{main, into}（reason 带 manual: 前缀的）。"""
+    out: list[dict] = []
+    for rec in merges:
+        reason = str(rec.get("reason") or "")
+        if reason.startswith(MANUAL_LEDGER_PREFIX):
+            out.append({"main": rec["main"], "into": list(rec.get("merged") or [])})
+    return out
+
+
+def migrate_page_contents(
+    contents: dict[str, WikiPage],
+    groups: dict[str, RefinedGroup],
+    manual_merges: list[dict],
+) -> tuple[dict[str, WikiPage], list[dict]]:
+    """把被合并页的正文迁到主词名下（W23 第三批第一步）。
+
+    为什么不重新生成：正文是花钱买的资产，合并只是换页名，正文本身不该变。
+    只保留主词应有的正文：主词已有就用它，没有就取被并词里综述最长的。
+    """
+    owner: dict[str, str] = {}
+    for canonical, g in groups.items():
+        for w in [canonical, *g.aliases]:
+            owner.setdefault(_norm(w), canonical)
+
+    new_contents: dict[str, WikiPage] = {}
+    report: list[dict] = []
+    consumed: set[str] = set()
+
+    # 1) 人工合并组：主词保留/迁入，被并词条目删除
+    for item in manual_merges:
+        main = item["main"]
+        into = list(item.get("into") or [])
+        present = [w for w in into if w in contents]
+        consumed.update(present)
+        if main in contents:
+            new_contents[main] = contents[main]
+            report.append({"from": present, "to": main, "source": main,
+                           "reason": "主词已有正文"})
+        elif present:
+            donor = max(present, key=lambda w: len(contents[w].summary or ""))
+            moved = contents[donor].model_copy(update={"canonical": main})
+            new_contents[main] = moved
+            report.append({"from": present, "to": main, "source": donor,
+                           "reason": "取综述最长"})
+        else:
+            report.append({"from": [], "to": main, "source": None,
+                           "reason": "被并词均无正文"})
+
+    # 2) 其余页：groups 的 canonical 直取；不在 groups 里的旧键按归属映射迁给主词
+    for canonical in groups:
+        if canonical in new_contents or canonical in contents:
+            page = contents.get(canonical)
+            if page is None:
+                continue
+            new_contents.setdefault(canonical, page)
+            continue
+        # canonical 本身无正文：别名/旧键里找归属映射
+        candidates = [k for k, v in contents.items() if owner.get(_norm(k)) == canonical]
+        if candidates:
+            donor = max(candidates, key=lambda k: len(contents[k].summary or ""))
+            moved = contents[donor].model_copy(update={"canonical": canonical})
+            new_contents[canonical] = moved
+            consumed.add(donor)
+            report.append({"from": candidates, "to": canonical, "source": donor,
+                           "reason": "取综述最长（_norm 归并）"})
+
+    # 3) 丢弃：没被任何组认领的旧键（主词已有正文，这些是冗余副本）
+    dropped = []
+    for key, page in contents.items():
+        if key in new_contents or key in consumed:
+            continue
+        target = owner.get(_norm(key))
+        if target is not None and target in new_contents:
+            dropped.append({"key": key, "to": target,
+                            "reason": "主词已有正文，旧键冗余丢弃"})
+        else:
+            dropped.append({"key": key, "to": None, "reason": "无归属页，丢弃"})
+
+    return new_contents, report + [{"dropped": dropped, "to": None, "source": None,
+                                    "reason": "冗余旧键清单"}] if dropped else report
+
+
+def validate_contents_alignment(
+    contents: dict[str, WikiPage],
+    groups: dict[str, RefinedGroup],
+) -> None:
+    """第二步：正文与 groups 对齐校验（先校验再写盘，别把错的写进去）。"""
+    group_keys = set(groups)
+    content_keys = set(contents)
+    if len(contents) != len(groups) or content_keys != group_keys:
+        only_groups = sorted(group_keys - content_keys)
+        only_contents = sorted(content_keys - group_keys)
+        raise ValueError(
+            f"正文与 groups 不对齐：contents {len(contents)} vs groups {len(groups)}；"
+            f"只在 groups：{only_groups}；只在 contents：{only_contents}")
+
+
+def save_contents(path: Path, contents: dict[str, WikiPage], fingerprint: str) -> dict:
+    """按 build.py 的缓存格式写回（指纹不变：正文迁移不碰源笔记）。"""
+    payload = {
+        "fingerprint": fingerprint,
+        "count": len(contents),
+        "items": [c.model_dump() for c in contents.values()],
+    }
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+    return payload
+
+
+# ============== W23 第三批 · 第三步（索引重建）+ 第四步（页面文件清理）==============
+
+def _unresolvable_sources(db_path: Path, vault: Path, *, sample: int = 0) -> list[tuple[str, str]]:
+    """按检索层同口径抽验 sources：返回 [(canonical, 原样 source)] 断链清单。
+
+    vault 检索层用 wiki_out.parent（即 Obsidian 根）；与 kb_retrieval.nav_adapter
+    的 _norm_rel + vault/rel 完全一致，别在这里另写解析规则。
+    """
+    import sqlite3
+    from kb_retrieval.nav_adapter import _norm_rel
+
+    if not db_path.exists():
+        return []
+    conn = sqlite3.connect(db_path)
+    try:
+        rows = conn.execute("SELECT canonical, sources FROM pages").fetchall()
+    finally:
+        conn.close()
+    broken: list[tuple[str, str]] = []
+    for canonical, raw in rows:
+        try:
+            sources = json.loads(raw) if raw else []
+        except json.JSONDecodeError:
+            sources = []
+        if not sources:
+            continue
+        if sample and len(broken) >= sample:
+            break
+        for s in sources:
+            rel = _norm_rel(s)
+            if rel and not (vault / rel).exists():
+                broken.append((canonical, str(s)))
+    return broken
+
+
+def rebuild_index(
+    groups: dict[str, RefinedGroup],
+    contents: dict[str, WikiPage],
+    *,
+    db_path: Path,
+    wiki_out: Path,
+    source: Path,
+) -> dict:
+    """3.3：fill_group_sources 重算来源 -> build_index 重建（走 W23 闸门，重复即拒绝）。
+
+    顺序不能颠倒：sources 在文件里不可信（写回时置空），必须按 canonical+aliases
+    重扫原文；build_index 的闸门在 DROP 之前，307 组里若有重复会直接拒绝——
+    这是自动验收，不需要另写检查。
+    """
+    from kb_ingest.build import _parse_notes, _read_notes
+    from kb_ingest.index_table import build_index
+    from kb_ingest.render import fill_group_sources, render
+
+    notes = _read_notes(source)
+    parsed = _parse_notes(source, notes)
+    fill_group_sources(groups, notes)
+
+    # 先渲染（307 页文件重写，新建页落盘），再建索引——
+    # 顺序颠倒会让 build_index 的 missing_pages 校验对新页（如布隆过滤器）报缺失。
+    rs = render(groups, notes, wiki_out, contents=contents)
+
+    bodies = {c: p.summary for c, p in contents.items()}
+    stats = build_index(groups, db_path, wiki_root=wiki_out, bodies=bodies)
+
+    # W23 事故防呆（v10 评测翻车的根因）：--source 传子目录时 _read_notes 产出
+    # 裸文件名 sources，检索层按 vault 根解析全部断链，证据材料化全军覆没。
+    # 索引建成后立刻按检索层同样的口径（vault = wiki_out.parent）抽验 sources
+    # 可解析率，有一条断链就报错——证据回原文是红线，断链不可静默。
+    broken = _unresolvable_sources(db_path, wiki_out.parent)
+    if broken:
+        shown = ", ".join(f"{c}: {s}" for c, s in broken[:5])
+        raise SystemExit(
+            f"sources 断链 {len(broken)} 条（如 {shown}）：--source 应传笔记库根，"
+            f"传子目录会产出裸文件名 sources，检索层按 vault 根解析不到原文")
+
+    return {"notes": len(notes), "render_stats": {"pages": rs.pages,
+            "links": rs.cooccur_links, "isolated": rs.isolated},
+            "sources_resolvable": True,
+            "index_stats": stats}
+
+
+def _expected_page_files(groups: dict[str, RefinedGroup]) -> set[str]:
+    """期望的页面文件相对路径集合（复用渲染的命名规则，不另写一套）。"""
+    from kb_ingest.render import DIR_BY_TYPE, _safe_filename
+
+    return {
+        f"{DIR_BY_TYPE[g.type]}/{_safe_filename(g.canonical)}.md"
+        for g in groups.values()
+    }
+
+
+def stale_page_files(groups: dict[str, RefinedGroup], wiki_out: Path) -> list[str]:
+    """3.4：_wiki/{概念,实体}/*.md 里不在期望集合中的文件（dry-run 清单）。
+
+    只列 <wiki-out>/{概念,实体} 两个子目录——根目录的导航页、目录页不是
+    枢纽页产物，不归这个清单管。
+    """
+    from kb_ingest.render import DIR_BY_TYPE
+
+    expected = _expected_page_files(groups)
+    out: list[str] = []
+    for sub in DIR_BY_TYPE.values():
+        d = wiki_out / sub
+        if not d.is_dir():
+            continue
+        for f in sorted(d.glob("*.md")):
+            rel = f"{sub}/{f.name}"
+            if rel not in expected:
+                out.append(rel)
+    return out
+
+
+def _file_referenced_by_index(db_path: Path, rel_path: str) -> bool:
+    """删前断言：rel_path 是否被 pages/blocks/alias_index 引用。"""
+    import sqlite3
+
+    if not Path(db_path).exists():
+        return False       # 库还没建（测试/首次运行）：没有引用可言
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        row = conn.execute("SELECT 1 FROM pages WHERE page_path = ? LIMIT 1", (rel_path,)).fetchone()
+        if row:
+            return True
+        row = conn.execute("SELECT 1 FROM blocks WHERE page_path = ? LIMIT 1", (rel_path,)).fetchone()
+        if row:
+            return True
+        row = conn.execute(
+            "SELECT 1 FROM alias_index a JOIN pages p ON p.canonical = a.canonical "
+            "WHERE p.page_path = ? LIMIT 1", (rel_path,)).fetchone()
+        return bool(row)
+    finally:
+        conn.close()
+
+
+def prune_stale_files(
+    groups: dict[str, RefinedGroup],
+    wiki_out: Path,
+    db_path: Path,
+    *,
+    actually_delete: bool = False,
+) -> list[str]:
+    """3.4 执行：默认 dry-run 只列清单；actually_delete=True 才真删。
+
+    硬断言：删除路径必须在 <wiki-out> 之下，源笔记目录绝不在范围内。
+    删前断言：文件不被新索引的 pages/blocks/alias_index 引用。
+    顺序：先建索引，再删文件（反过来会索引指向不存在的文件）。
+    """
+    from kb_ingest.render import DIR_BY_TYPE
+
+    wiki_root = Path(wiki_out).resolve()
+    stale = stale_page_files(groups, wiki_out)
+    deleted: list[str] = []
+    if not actually_delete:
+        return deleted
+    for rel in stale:
+        target = (wiki_root / rel).resolve()
+        if wiki_root not in target.parents:
+            raise ValueError(f"删除路径越界（必须在 <wiki-out> 之下）：{target}")
+        if _file_referenced_by_index(db_path, rel):
+            continue          # 被新索引引用的文件不算 stale（防御，正常不该发生）
+        target.unlink()
+        deleted.append(rel)
+    return deleted
 
 
 if __name__ == "__main__":

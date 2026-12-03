@@ -1,0 +1,4113 @@
+{
+  "count": 307,
+  "merges": [
+    {
+      "main": "Agent",
+      "merged": [
+        "智能体",
+        "Agents",
+        "agents",
+        "AGENT",
+        "AIagent",
+        "代理商"
+      ]
+    },
+    {
+      "main": "模型",
+      "merged": [
+        "大模型",
+        "LLM",
+        "Model",
+        "LLMs",
+        "llm",
+        "大语言模型"
+      ]
+    },
+    {
+      "main": "注意力机制",
+      "merged": [
+        "注意力",
+        "Attention",
+        "attention",
+        "多头注意力"
+      ]
+    },
+    {
+      "main": "Skill",
+      "merged": [
+        "skill",
+        "Skills",
+        "技能"
+      ]
+    },
+    {
+      "main": "Embedding",
+      "merged": [
+        "向量",
+        "embedding",
+        "嵌入"
+      ]
+    },
+    {
+      "main": "Ai",
+      "merged": [
+        "AI",
+        "人工智能"
+      ]
+    },
+    {
+      "main": "Memory",
+      "merged": [
+        "记忆"
+      ]
+    },
+    {
+      "main": "Codex",
+      "merged": [
+        "codex"
+      ]
+    },
+    {
+      "main": "DSH",
+      "merged": [
+        "dsh"
+      ]
+    },
+    {
+      "main": "github",
+      "merged": [
+        "GitHub"
+      ]
+    },
+    {
+      "main": "强化学习",
+      "merged": [
+        "RL",
+        "Reinforcement",
+        "reinforcement"
+      ]
+    },
+    {
+      "main": "Transformer",
+      "merged": [
+        "transformer"
+      ]
+    },
+    {
+      "main": "Values",
+      "merged": [
+        "value"
+      ]
+    },
+    {
+      "main": "解码器",
+      "merged": [
+        "decoder",
+        "Decoder"
+      ]
+    },
+    {
+      "main": "DeepSeek",
+      "merged": [
+        "deepseek"
+      ]
+    },
+    {
+      "main": "Token",
+      "merged": [
+        "token"
+      ]
+    },
+    {
+      "main": "Reward",
+      "merged": [
+        "奖励",
+        "reward"
+      ]
+    },
+    {
+      "main": "Context",
+      "merged": [
+        "上下文",
+        "context"
+      ]
+    },
+    {
+      "main": "API",
+      "merged": [
+        "api"
+      ]
+    },
+    {
+      "main": "Function",
+      "merged": [
+        "function"
+      ]
+    },
+    {
+      "main": "提示词",
+      "merged": [
+        "Prompt",
+        "prompt",
+        "Prompts"
+      ]
+    },
+    {
+      "main": "Markdown",
+      "merged": [
+        "markdown"
+      ]
+    },
+    {
+      "main": "deployment",
+      "merged": [
+        "部署"
+      ]
+    },
+    {
+      "main": "workflow",
+      "merged": [
+        "Workflow"
+      ]
+    },
+    {
+      "main": "Planning",
+      "merged": [
+        "规划"
+      ]
+    },
+    {
+      "main": "Langchain",
+      "merged": [
+        "LangChain",
+        "langchain"
+      ]
+    },
+    {
+      "main": "多模态",
+      "merged": [
+        "multimodal"
+      ]
+    },
+    {
+      "main": "tool",
+      "merged": [
+        "Tool"
+      ]
+    },
+    {
+      "main": "Python",
+      "merged": [
+        "python"
+      ]
+    },
+    {
+      "main": "ReAct",
+      "merged": [
+        "React"
+      ]
+    },
+    {
+      "main": "GPT",
+      "merged": [
+        "chatgpt"
+      ]
+    },
+    {
+      "main": "policy",
+      "merged": [
+        "Policy"
+      ]
+    },
+    {
+      "main": "Coze",
+      "merged": [
+        "coze"
+      ]
+    },
+    {
+      "main": "Reasoning",
+      "merged": [
+        "reasoning"
+      ]
+    },
+    {
+      "main": "AgentGuide",
+      "merged": [
+        "agentguide"
+      ]
+    },
+    {
+      "main": "rollout",
+      "merged": [
+        "Rollout"
+      ]
+    },
+    {
+      "main": "残差连接",
+      "merged": [
+        "残差"
+      ]
+    },
+    {
+      "main": "幂指",
+      "merged": [
+        "幂指函数"
+      ]
+    },
+    {
+      "main": "openpencil",
+      "merged": [
+        "OpenPencil"
+      ]
+    },
+    {
+      "main": "CrewAI",
+      "merged": [
+        "CrewAl"
+      ]
+    },
+    {
+      "canonical": "CrewAI",
+      "merged": [
+        "crew"
+      ],
+      "reason": "W20 批 2a 人工归并"
+    },
+    {
+      "main": "Codex",
+      "merged": [
+        "codex"
+      ]
+    },
+    {
+      "main": "GitHub",
+      "merged": [
+        "github",
+        "GItHub"
+      ]
+    },
+    {
+      "main": "Transformer",
+      "merged": [
+        "transformer"
+      ]
+    },
+    {
+      "main": "query",
+      "merged": [
+        "Query"
+      ]
+    },
+    {
+      "main": "DeepSeek",
+      "merged": [
+        "deepseek"
+      ]
+    },
+    {
+      "main": "Token",
+      "merged": [
+        "token"
+      ]
+    },
+    {
+      "main": "Reward",
+      "merged": [
+        "reward"
+      ]
+    },
+    {
+      "main": "Hermes",
+      "merged": [
+        "hermes"
+      ]
+    },
+    {
+      "main": "Markdown",
+      "merged": [
+        "markdown"
+      ]
+    },
+    {
+      "main": "Workflow",
+      "merged": [
+        "workflow"
+      ]
+    },
+    {
+      "main": "LaTeX",
+      "merged": [
+        "latex"
+      ]
+    },
+    {
+      "main": "Langchain",
+      "merged": [
+        "LangChain"
+      ]
+    },
+    {
+      "main": "tool",
+      "merged": [
+        "Tool"
+      ]
+    },
+    {
+      "main": "nature",
+      "merged": [
+        "Nature"
+      ]
+    },
+    {
+      "main": "Python",
+      "merged": [
+        "python"
+      ]
+    },
+    {
+      "main": "Policy",
+      "merged": [
+        "policy"
+      ]
+    },
+    {
+      "main": "AgentGuide",
+      "merged": [
+        "agentguide"
+      ]
+    },
+    {
+      "main": "Rollout",
+      "merged": [
+        "rollout"
+      ]
+    },
+    {
+      "main": "OpenPencil",
+      "merged": [
+        "openpencil"
+      ]
+    },
+    {
+      "main": "Reach",
+      "merged": [
+        "reach"
+      ]
+    },
+    {
+      "main": "Agentic",
+      "merged": [
+        "agentic"
+      ]
+    },
+    {
+      "main": "工具调用",
+      "merged": [
+        "Function"
+      ],
+      "reason": "manual: Function Calling 即工具调用"
+    },
+    {
+      "main": "检索",
+      "merged": [
+        "Retrieval"
+      ],
+      "reason": "manual: 中英文同义，同一概念"
+    },
+    {
+      "main": "布隆过滤器",
+      "merged": [
+        "Bloom",
+        "布隆"
+      ],
+      "reason": "manual: 定义基本相同，取最完整的规范名为主词"
+    }
+  ],
+  "_note": "sources 由建库时 fill_group_sources 重算，文件里的值不可信",
+  "groups": [
+    {
+      "canonical": "注意力机制",
+      "aliases": [
+        "Attention Mechanism",
+        "注意力",
+        "多头注意力",
+        "Attention",
+        "attention",
+        "多头注意力机制",
+        "头注意力",
+        "Self-attention",
+        "self-attention",
+        "masked self-attention"
+      ],
+      "type": "concept",
+      "definition": "将查询与键值对映射为输出加权和、按相关性分配注意力的计算机制。",
+      "links": [
+        "大语言模型",
+        "Transformer",
+        "query",
+        "Values",
+        "矩阵",
+        "指代",
+        "长距离依赖"
+      ],
+      "confidence": 0.95,
+      "sources": []
+    },
+    {
+      "canonical": "Skill",
+      "aliases": [
+        "Skills",
+        "skill",
+        "skills",
+        "SKILLS",
+        "技能"
+      ],
+      "type": "concept",
+      "definition": "Agent 可调用的封装能力模块，用于完成特定任务或流程。",
+      "links": [
+        "智能体",
+        "人工智能",
+        "大语言模型",
+        "DSH",
+        "GitHub"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "Embedding",
+      "aliases": [
+        "向量",
+        "embedding",
+        "嵌入",
+        "向量化"
+      ],
+      "type": "concept",
+      "definition": "把文字等离散对象转换成机器可直接比较相似度的稠密向量的技术。",
+      "links": [
+        "大语言模型",
+        "Encoder"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "训练",
+      "aliases": [],
+      "type": "concept",
+      "definition": "用数据迭代调整模型参数、使其学会特定任务的过程。",
+      "links": [
+        "大语言模型"
+      ],
+      "confidence": 0.55,
+      "sources": []
+    },
+    {
+      "canonical": "RAG",
+      "aliases": [
+        "rag"
+      ],
+      "type": "concept",
+      "definition": "先检索外部资料再让模型生成回答的技术。",
+      "links": [
+        "Token",
+        "Context"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "Memory",
+      "aliases": [
+        "记忆"
+      ],
+      "type": "concept",
+      "definition": "Agent 存储、检索和复用历史信息的能力或模块。",
+      "links": [
+        "RAG",
+        "Context",
+        "大语言模型",
+        "AgentRL"
+      ],
+      "confidence": 0.87,
+      "sources": []
+    },
+    {
+      "canonical": "MCP",
+      "aliases": [
+        "Model Context Protocol",
+        "模型上下文协议"
+      ],
+      "type": "concept",
+      "definition": "让 AI 应用以统一方式连接外部工具与数据源的协议。",
+      "links": [
+        "大语言模型",
+        "智能体"
+      ],
+      "confidence": 0.86,
+      "sources": []
+    },
+    {
+      "canonical": "Codex",
+      "aliases": [
+        "codex"
+      ],
+      "type": "entity",
+      "definition": "OpenAI 推出的代码生成模型与编程助手。",
+      "links": [
+        "大语言模型"
+      ],
+      "confidence": 0.84,
+      "sources": []
+    },
+    {
+      "canonical": "DSH",
+      "aliases": [
+        "DeepSeek Harness",
+        "dsh"
+      ],
+      "type": "entity",
+      "definition": "DeepSeek Harness，支持插件、终端与 Web UI 的 Agent 运行工具集。",
+      "links": [
+        "GitHub",
+        "Skill"
+      ],
+      "confidence": 0.75,
+      "sources": []
+    },
+    {
+      "canonical": "编码器",
+      "aliases": [],
+      "type": "concept",
+      "definition": "Transformer 中负责读取并编码输入序列的模块。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "权重",
+      "aliases": [],
+      "type": "concept",
+      "definition": "神经网络中参与加权求和的数值；在注意力里表示查询与各键的相关程度。",
+      "links": [],
+      "confidence": 0.6,
+      "sources": []
+    },
+    {
+      "canonical": "GitHub",
+      "aliases": [
+        "github",
+        "GItHub"
+      ],
+      "type": "entity",
+      "definition": "全球最大的代码托管与协作平台，常用于开源项目和 AI 项目发布。",
+      "links": [],
+      "confidence": 0.96,
+      "sources": []
+    },
+    {
+      "canonical": "强化学习",
+      "aliases": [
+        "RL",
+        "Reinforcement",
+        "Reinforcement Learning",
+        "reinforcement",
+        "reinforcement learning"
+      ],
+      "type": "concept",
+      "definition": "智能体通过与环境交互并依据奖励信号学习策略的方法。",
+      "links": [
+        "Policy",
+        "Reasoning",
+        "InstructGPT",
+        "Rollout",
+        "training"
+      ],
+      "confidence": 0.95,
+      "sources": []
+    },
+    {
+      "canonical": "Transformer",
+      "aliases": [
+        "transformer"
+      ],
+      "type": "concept",
+      "definition": "完全基于注意力机制、采用编码器-解码器结构的序列转换神经网络架构。",
+      "links": [
+        "注意力机制",
+        "解码器",
+        "recurrence"
+      ],
+      "confidence": 0.95,
+      "sources": []
+    },
+    {
+      "canonical": "query",
+      "aliases": [
+        "查询",
+        "查询向量",
+        "Query"
+      ],
+      "type": "concept",
+      "definition": "注意力机制中发出的查询向量，用于与各键计算相关性权重。",
+      "links": [
+        "注意力机制",
+        "Values"
+      ],
+      "confidence": 0.75,
+      "sources": []
+    },
+    {
+      "canonical": "Values",
+      "aliases": [
+        "Value",
+        "value",
+        "Value 向量"
+      ],
+      "type": "concept",
+      "definition": "注意力机制中被权重加权求和、用于生成输出的值向量。",
+      "links": [
+        "注意力机制",
+        "query",
+        "Keys"
+      ],
+      "confidence": 0.82,
+      "sources": []
+    },
+    {
+      "canonical": "解码器",
+      "aliases": [
+        "decoder",
+        "Decoder"
+      ],
+      "type": "concept",
+      "definition": "Transformer 编码器-解码器结构中，根据编码结果逐词生成输出序列的模块。",
+      "links": [
+        "Transformer",
+        "注意力机制",
+        "残差连接",
+        "卷积"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "DeepSeek",
+      "aliases": [
+        "DeepSeek-R1",
+        "deepseek"
+      ],
+      "type": "entity",
+      "definition": "深度求索推出的大模型系列，R1 以纯强化学习激发推理能力。",
+      "links": [
+        "大语言模型",
+        "GRPO",
+        "OpenAI"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "NovaForge",
+      "aliases": [],
+      "type": "entity",
+      "definition": "领域无关的知识整理与复习资料模板集合，支持 LaTeX/Typst 等。",
+      "links": [],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "检索",
+      "aliases": [
+        "Retrieval"
+      ],
+      "type": "concept",
+      "definition": "从资料库或数据库中查找相关信息的过程，常用于 RAG 与文献调研。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "Token",
+      "aliases": [
+        "token"
+      ],
+      "type": "concept",
+      "definition": "文本切分后的基本单元，模型处理与计费都按它计算。",
+      "links": [
+        "Context",
+        "RNN"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "Reward",
+      "aliases": [
+        "奖励",
+        "reward",
+        "奖励设计"
+      ],
+      "type": "concept",
+      "definition": "强化学习与 RLHF 中用于给模型输出打分、提供反馈的奖励模型或奖励信号。",
+      "links": [
+        "DPO",
+        "轨迹",
+        "Anthropic",
+        "episode"
+      ],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "Context",
+      "aliases": [
+        "上下文",
+        "上下文窗口",
+        "context"
+      ],
+      "type": "concept",
+      "definition": "模型一次能处理或记住的信息范围，即上下文窗口。",
+      "links": [
+        "Token",
+        "RAG",
+        "提示词",
+        "大语言模型",
+        "Memory"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "API",
+      "aliases": [
+        "api"
+      ],
+      "type": "concept",
+      "definition": "程序之间按约定接口互相调用功能的机制。",
+      "links": [
+        "BaaS",
+        "Dify",
+        "Server"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "小红书",
+      "aliases": [],
+      "type": "entity",
+      "definition": "国内以图文短视频为主的内容社交平台。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "微调",
+      "aliases": [],
+      "type": "concept",
+      "definition": "在预训练模型基础上用特定领域数据继续训练，使其适配具体任务或风格。",
+      "links": [],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "终端",
+      "aliases": [
+        "Terminal",
+        "TERMINAL"
+      ],
+      "type": "concept",
+      "definition": "用于输入命令、运行程序和管理文件的命令行界面或终端模拟器。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "投影",
+      "aliases": [
+        "Projection"
+      ],
+      "type": "concept",
+      "definition": "用可学习矩阵把向量线性变换到另一表示空间的操作。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "PPO",
+      "aliases": [],
+      "type": "concept",
+      "definition": "近端策略优化，RLHF 三步流程中用于策略更新的强化学习算法。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "Hermes",
+      "aliases": [
+        "hermes"
+      ],
+      "type": "entity",
+      "definition": "一个能自主搜索网页、读取平台内容并执行任务的 AI Agent 系统。",
+      "links": [
+        "AutoCLI"
+      ],
+      "confidence": 0.95,
+      "sources": []
+    },
+    {
+      "canonical": "自注意力",
+      "aliases": [
+        "自注意力机制"
+      ],
+      "type": "concept",
+      "definition": "序列内各位置相互计算注意力权重的机制。",
+      "links": [],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "提示词",
+      "aliases": [
+        "Prompt",
+        "prompt",
+        "Prompts",
+        "prompts"
+      ],
+      "type": "concept",
+      "definition": "用户给 AI 模型的指令或输入文本。",
+      "links": [
+        "SFT",
+        "Context",
+        "大语言模型",
+        "tool",
+        "schema"
+      ],
+      "confidence": 0.92,
+      "sources": []
+    },
+    {
+      "canonical": "梯度",
+      "aliases": [
+        "gradient"
+      ],
+      "type": "concept",
+      "definition": "损失函数对参数求导得到的向量，指示参数更新方向。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "八股文",
+      "aliases": [
+        "面试八股文"
+      ],
+      "type": "concept",
+      "definition": "求职面试中需背诵的固定知识点与题库。",
+      "links": [],
+      "confidence": 0.6,
+      "sources": []
+    },
+    {
+      "canonical": "Claude",
+      "aliases": [],
+      "type": "entity",
+      "definition": "Anthropic 推出的大语言模型与 AI 助手，含 Claude Code 等编程形态。",
+      "links": [
+        "Coding"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "Markdown",
+      "aliases": [
+        "markdown"
+      ],
+      "type": "concept",
+      "definition": "用纯文本标记语法书写带格式文档的轻量标记语言。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "Coding",
+      "aliases": [
+        "AI Coding",
+        "AI编程"
+      ],
+      "type": "concept",
+      "definition": "由 AI 辅助或自动完成代码编写与修改的开发方式。",
+      "links": [
+        "Claude"
+      ],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "deployment",
+      "aliases": [
+        "部署"
+      ],
+      "type": "concept",
+      "definition": "将模型或服务发布到运行环境并使其可用的过程。",
+      "links": [
+        "大语言模型",
+        "AgentRL"
+      ],
+      "confidence": 0.82,
+      "sources": []
+    },
+    {
+      "canonical": "UI",
+      "aliases": [
+        "Web UI"
+      ],
+      "type": "concept",
+      "definition": "用户界面，软件与用户交互的呈现与操作层。",
+      "links": [],
+      "confidence": 0.5,
+      "sources": []
+    },
+    {
+      "canonical": "转码",
+      "aliases": [],
+      "type": "concept",
+      "definition": "非计算机背景的人转行从事编程开发工作的说法。",
+      "links": [],
+      "confidence": 0.55,
+      "sources": []
+    },
+    {
+      "canonical": "RLHF",
+      "aliases": [
+        "基于人类反馈的强化学习"
+      ],
+      "type": "concept",
+      "definition": "用人类偏好反馈训练奖励模型、再用强化学习对齐模型的方法。",
+      "links": [],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "Workflow",
+      "aliases": [
+        "工作流",
+        "workflow"
+      ],
+      "type": "concept",
+      "definition": "把多步骤或多 Agent 任务编排成可保存、复用和恢复的流程。",
+      "links": [
+        "智能体"
+      ],
+      "confidence": 0.88,
+      "sources": []
+    },
+    {
+      "canonical": "模态",
+      "aliases": [],
+      "type": "concept",
+      "definition": "信息的呈现形式，如文本、图像、音频、视频。",
+      "links": [],
+      "confidence": 0.6,
+      "sources": []
+    },
+    {
+      "canonical": "Planning",
+      "aliases": [
+        "规划"
+      ],
+      "type": "concept",
+      "definition": "Agent 中将目标拆解为子任务并安排执行步骤的能力。",
+      "links": [
+        "智能体",
+        "Thought",
+        "Dify",
+        "LlamaIndex"
+      ],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "Typst",
+      "aliases": [
+        "typst"
+      ],
+      "type": "entity",
+      "definition": "现代排版系统，语法简洁、单次编译即可输出 PDF，是 LaTeX 的替代方案。",
+      "links": [],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "LaTeX",
+      "aliases": [
+        "latex"
+      ],
+      "type": "entity",
+      "definition": "基于标记语言的文档排版系统，常用于论文、公式与模板输出。",
+      "links": [
+        "Typst"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "Langchain",
+      "aliases": [
+        "LangChain",
+        "langchain"
+      ],
+      "type": "entity",
+      "definition": "开发大模型应用的开源框架，提供链、检索、Agent等组件。",
+      "links": [
+        "大语言模型"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "多模态",
+      "aliases": [
+        "multimodal"
+      ],
+      "type": "concept",
+      "definition": "模型同时处理文本、图像、音频、视频等多种信息形式的能力。",
+      "links": [
+        "大语言模型"
+      ],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "知识库",
+      "aliases": [
+        "私有知识库"
+      ],
+      "type": "concept",
+      "definition": "供检索调用的结构化文档与知识集合，常作为 RAG 的外部信息来源。",
+      "links": [],
+      "confidence": 0.75,
+      "sources": []
+    },
+    {
+      "canonical": "tool",
+      "aliases": [
+        "tools",
+        "Tool",
+        "Tools",
+        "工具使用",
+        "工具"
+      ],
+      "type": "concept",
+      "definition": "智能体可调用的外部函数或能力，用于读取数据或执行操作。",
+      "links": [
+        "schema",
+        "Resource"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "轨迹",
+      "aliases": [
+        "trajectory"
+      ],
+      "type": "concept",
+      "definition": "强化学习中一次完整的交互序列，包含状态、动作与回报。",
+      "links": [
+        "Reward"
+      ],
+      "confidence": 0.75,
+      "sources": []
+    },
+    {
+      "canonical": "DPO",
+      "aliases": [
+        "Direct Preference Optimization"
+      ],
+      "type": "concept",
+      "definition": "直接偏好优化，用偏好数据直接训练语言模型、免去奖励模型的算法。",
+      "links": [
+        "Reward"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "softmax",
+      "aliases": [],
+      "type": "concept",
+      "definition": "把一组实数归一化成概率分布的激活函数，常用于注意力权重和输出词概率。",
+      "links": [],
+      "confidence": 0.92,
+      "sources": []
+    },
+    {
+      "canonical": "AIGC",
+      "aliases": [
+        "AI生成内容"
+      ],
+      "type": "concept",
+      "definition": "由 AI 自动生成文案、图像、音频、视频等内容的技术与产物。",
+      "links": [
+        "人工智能"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "奖励模型",
+      "aliases": [
+        "Reward Model"
+      ],
+      "type": "concept",
+      "definition": "RLHF 中依据人类偏好排名训练、能自动为模型回答打分的模型。",
+      "links": [],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "审稿意见",
+      "aliases": [
+        "返修意见"
+      ],
+      "type": "concept",
+      "definition": "同行评审中审稿人对论文提出的修改与接收建议，需逐条回复。",
+      "links": [],
+      "confidence": 0.6,
+      "sources": []
+    },
+    {
+      "canonical": "天文学",
+      "aliases": [],
+      "type": "concept",
+      "definition": "研究天体与宇宙的结构、起源和演化的自然科学学科。",
+      "links": [],
+      "confidence": 0.55,
+      "sources": []
+    },
+    {
+      "canonical": "Redis",
+      "aliases": [],
+      "type": "entity",
+      "definition": "开源内存键值数据库，常用于缓存、消息与数据结构存储。",
+      "links": [],
+      "confidence": 0.95,
+      "sources": []
+    },
+    {
+      "canonical": "SFT",
+      "aliases": [
+        "监督微调"
+      ],
+      "type": "concept",
+      "definition": "监督微调，用人工标注的示范数据继续训练预训练模型。",
+      "links": [
+        "提示词"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "LangGraph",
+      "aliases": [],
+      "type": "entity",
+      "definition": "用于构建有状态、多步骤 LLM Agent 应用的图编排框架。",
+      "links": [],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "矩阵",
+      "aliases": [
+        "输入矩阵"
+      ],
+      "type": "concept",
+      "definition": "按行列排列的数值二维数组，用于表示向量集合与线性变换。",
+      "links": [
+        "注意力机制"
+      ],
+      "confidence": 0.75,
+      "sources": []
+    },
+    {
+      "canonical": "指代",
+      "aliases": [],
+      "type": "concept",
+      "definition": "语言中代词等词语指向上下文中特定对象的关系。",
+      "links": [
+        "注意力机制"
+      ],
+      "confidence": 0.65,
+      "sources": []
+    },
+    {
+      "canonical": "归一化",
+      "aliases": [],
+      "type": "concept",
+      "definition": "把不同尺度的数值映射到统一范围的处理方法，如任务优势归一化。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "grill",
+      "aliases": [],
+      "type": "entity",
+      "definition": "让 AI 连续追问、把模糊需求问清楚的 Skill 系列（grill-me 等）。",
+      "links": [],
+      "confidence": 0.5,
+      "sources": []
+    },
+    {
+      "canonical": "输入序列",
+      "aliases": [],
+      "type": "concept",
+      "definition": "送入模型处理的一段有序数据，如待翻译的句子。",
+      "links": [],
+      "confidence": 0.72,
+      "sources": []
+    },
+    {
+      "canonical": "多智能体",
+      "aliases": [
+        "Multi-Agent"
+      ],
+      "type": "concept",
+      "definition": "多个智能体协同分工、共同完成任务的 AI 系统形态。",
+      "links": [],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "数据集",
+      "aliases": [
+        "dataset"
+      ],
+      "type": "concept",
+      "definition": "为训练、评测或分析而组织的一组样本集合。",
+      "links": [
+        "评测"
+      ],
+      "confidence": 0.65,
+      "sources": []
+    },
+    {
+      "canonical": "nature",
+      "aliases": [
+        "Nature Skills",
+        "nature-skills",
+        "Nature"
+      ],
+      "type": "entity",
+      "definition": "Yuan1z0825/nature-skills 科研 Skill 工具集，覆盖文献检索、精读、写作润色、绘图与投稿返修。",
+      "links": [
+        "PaperSpine",
+        "文献检索",
+        "scientific"
+      ],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "评测",
+      "aliases": [],
+      "type": "concept",
+      "definition": "对模型或系统在数据集上的效果进行测试与评估。",
+      "links": [
+        "数据集"
+      ],
+      "confidence": 0.78,
+      "sources": []
+    },
+    {
+      "canonical": "PaperSpine",
+      "aliases": [],
+      "type": "entity",
+      "definition": "先搭论文主线与证据链、再填充正文的论文写作工具。",
+      "links": [
+        "nature"
+      ],
+      "confidence": 0.82,
+      "sources": []
+    },
+    {
+      "canonical": "AgentRL",
+      "aliases": [],
+      "type": "entity",
+      "definition": "面向 Agent 的强化学习训练框架，支持可扩展任务环境。",
+      "links": [
+        "deployment",
+        "Memory",
+        "大语言模型"
+      ],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "掩码",
+      "aliases": [
+        "Masking"
+      ],
+      "type": "concept",
+      "definition": "训练时屏蔽部分 token 不参与损失计算的技术。",
+      "links": [
+        "AgentRL",
+        "大语言模型"
+      ],
+      "confidence": 0.82,
+      "sources": []
+    },
+    {
+      "canonical": "Git",
+      "aliases": [],
+      "type": "entity",
+      "definition": "分布式版本控制系统，用于追踪代码变更与协作开发。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "vibecoding",
+      "aliases": [],
+      "type": "concept",
+      "definition": "借助 AI 以自然语言描述意图、快速生成代码的编程方式。",
+      "links": [],
+      "confidence": 0.78,
+      "sources": []
+    },
+    {
+      "canonical": "YouTube",
+      "aliases": [],
+      "type": "entity",
+      "definition": "谷歌旗下的视频分享平台，常作为内容采集与字幕来源。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "usepackage",
+      "aliases": [],
+      "type": "concept",
+      "definition": "LaTeX 导言区命令，用于加载宏包以扩展功能。",
+      "links": [
+        "aligned"
+      ],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "aligned",
+      "aliases": [],
+      "type": "concept",
+      "definition": "LaTeX 数学环境，用于多行公式按等号对齐。",
+      "links": [
+        "usepackage"
+      ],
+      "confidence": 0.75,
+      "sources": []
+    },
+    {
+      "canonical": "HTML",
+      "aliases": [],
+      "type": "concept",
+      "definition": "LaTeX 颜色定义中表示十六进制颜色值的模型标识。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "长距离依赖",
+      "aliases": [],
+      "type": "concept",
+      "definition": "序列中相距较远的位置之间仍需保留的信息关联。",
+      "links": [
+        "注意力机制"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "普通物理",
+      "aliases": [
+        "普通物理学"
+      ],
+      "type": "concept",
+      "definition": "高校理工科基础物理课程，常作为考研初试科目。",
+      "links": [],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "语言模型",
+      "aliases": [],
+      "type": "concept",
+      "definition": "经语料训练、能预测并生成文本的模型，是 RLHF、DPO 等训练方法优化的对象。",
+      "links": [
+        "智能体"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "工具调用",
+      "aliases": [
+        "Function",
+        "Function Calling",
+        "call",
+        "Calling"
+      ],
+      "type": "concept",
+      "definition": "让模型调用外部函数、接口或工具来获取信息并执行操作的机制。",
+      "links": [
+        "智能体"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "Python",
+      "aliases": [
+        "python"
+      ],
+      "type": "entity",
+      "definition": "广泛使用的通用编程语言，常用于科研计算与AI开发。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "Java",
+      "aliases": [],
+      "type": "entity",
+      "definition": "面向对象的通用编程语言，常用于企业级后端系统开发。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "幻觉",
+      "aliases": [],
+      "type": "concept",
+      "definition": "大模型生成看似合理但与事实不符内容的现象。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "消息队列",
+      "aliases": [],
+      "type": "concept",
+      "definition": "用于在系统或组件之间异步传递消息的中间件或数据结构。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "ReAct",
+      "aliases": [
+        "React"
+      ],
+      "type": "concept",
+      "definition": "让大模型交替进行推理与行动、并调用工具的方法框架。",
+      "links": [
+        "大语言模型"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "GRPO",
+      "aliases": [
+        "Group Relative Policy Optimization"
+      ],
+      "type": "concept",
+      "definition": "PPO 的简化版，用组内相对得分估计基线来优化策略。",
+      "links": [
+        "大语言模型",
+        "DeepSeek",
+        "Policy"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "OpenAI",
+      "aliases": [],
+      "type": "entity",
+      "definition": "开发 GPT 系列模型与 o1 等大模型的 AI 公司。",
+      "links": [
+        "GPT",
+        "大语言模型",
+        "DeepSeek"
+      ],
+      "confidence": 0.95,
+      "sources": []
+    },
+    {
+      "canonical": "GPT",
+      "aliases": [
+        "gpt",
+        "ChatGPT",
+        "chatgpt"
+      ],
+      "type": "entity",
+      "definition": "OpenAI 的大语言模型系列，此处指用户用来辅助科研选题与写作的对话模型。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "Policy",
+      "aliases": [
+        "策略",
+        "policy"
+      ],
+      "type": "concept",
+      "definition": "强化学习中智能体根据状态选择动作的策略。",
+      "links": [
+        "GRPO",
+        "大语言模型",
+        "强化学习",
+        "Reasoning"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "Go",
+      "aliases": [
+        "Golang"
+      ],
+      "type": "concept",
+      "definition": "Google 开发的静态类型、编译型编程语言，常用于后端与云原生。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "ci",
+      "aliases": [
+        "CI",
+        "持续集成"
+      ],
+      "type": "concept",
+      "definition": "持续集成，开发中自动构建、测试和验证代码变更的实践。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "RNN",
+      "aliases": [],
+      "type": "concept",
+      "definition": "循环神经网络，按位置串行处理序列的模型，Transformer 之前的主流序列建模方案。",
+      "links": [],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "Harness",
+      "aliases": [
+        "harness"
+      ],
+      "type": "entity",
+      "definition": "DeepSeek Harness，面向 Agent 的运行与插件框架，拥有第三方插件生态。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "单头",
+      "aliases": [],
+      "type": "concept",
+      "definition": "只使用一组注意力权重的注意力计算形式，与多头注意力相对照。",
+      "links": [],
+      "confidence": 0.55,
+      "sources": []
+    },
+    {
+      "canonical": "Office",
+      "aliases": [
+        "Microsoft Office"
+      ],
+      "type": "entity",
+      "definition": "微软办公套件，含 Word、Excel、PPT 等文档格式。",
+      "links": [],
+      "confidence": 0.6,
+      "sources": []
+    },
+    {
+      "canonical": "意图",
+      "aliases": [
+        "intent"
+      ],
+      "type": "concept",
+      "definition": "用户请求背后的目的，Agent 或 NLU 需先识别意图再处理。",
+      "links": [],
+      "confidence": 0.6,
+      "sources": []
+    },
+    {
+      "canonical": "handoff",
+      "aliases": [
+        "Handoff"
+      ],
+      "type": "entity",
+      "definition": "把已完成内容、当前状态和下一步任务整理成可交接信息的 AI Skill。",
+      "links": [],
+      "confidence": 0.75,
+      "sources": []
+    },
+    {
+      "canonical": "definecolor",
+      "aliases": [],
+      "type": "concept",
+      "definition": "LaTeX 中定义颜色名称与取值的命令。",
+      "links": [
+        "titlecolor"
+      ],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "titlecolor",
+      "aliases": [],
+      "type": "concept",
+      "definition": "LaTeX 模板中控制标题颜色的自定义颜色变量。",
+      "links": [
+        "definecolor"
+      ],
+      "confidence": 0.75,
+      "sources": []
+    },
+    {
+      "canonical": "Coze",
+      "aliases": [
+        "扣子",
+        "coze"
+      ],
+      "type": "entity",
+      "definition": "字节跳动推出的低代码 Agent 开发平台。",
+      "links": [],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "批量渲染",
+      "aliases": [],
+      "type": "concept",
+      "definition": "一次性渲染多个设计稿或画板的功能操作。",
+      "links": [],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "投影矩阵",
+      "aliases": [],
+      "type": "concept",
+      "definition": "注意力机制中将输入映射到查询、键、值子空间的参数矩阵。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "策略采样",
+      "aliases": [],
+      "type": "concept",
+      "definition": "强化学习训练中从策略分布采样动作轨迹的过程。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "人工标注",
+      "aliases": [],
+      "type": "concept",
+      "definition": "由人工为训练数据打标签或撰写答案的数据生产方式。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "加权求和",
+      "aliases": [
+        "加权求和操作"
+      ],
+      "type": "concept",
+      "definition": "将多个数值按各自权重相乘后相加的操作，在注意力中用于融合value向量。",
+      "links": [],
+      "confidence": 0.55,
+      "sources": []
+    },
+    {
+      "canonical": "ARS",
+      "aliases": [
+        "Academic Research Skills",
+        "Academic"
+      ],
+      "type": "entity",
+      "definition": "一套覆盖查文献、搭框架、写作与定稿的科研 Agent Skills 工具集。",
+      "links": [
+        "ARIS"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "ARIS",
+      "aliases": [
+        "Auto-Research-In-Sleep",
+        "Auto-Research-In-Sleep Agent",
+        "sleep",
+        "Auto-claude-code-research-in-sleep"
+      ],
+      "type": "entity",
+      "definition": "Auto-Research-In-Sleep，让 Agent 自主选题、跑实验并迭代的科研工具。",
+      "links": [
+        "ARS"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "ByteCoach",
+      "aliases": [],
+      "type": "entity",
+      "definition": "花绿青研发的 AI 八股助手，面向技术面试与学习问答。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "Reasoning",
+      "aliases": [
+        "reasoning",
+        "推理"
+      ],
+      "type": "concept",
+      "definition": "模型在给出答案前进行多步思考与推断的能力或过程。",
+      "links": [
+        "强化学习",
+        "Policy",
+        "搜索引擎"
+      ],
+      "confidence": 0.65,
+      "sources": []
+    },
+    {
+      "canonical": "AutoGen",
+      "aliases": [],
+      "type": "entity",
+      "definition": "微软开源的多智能体框架，让多个 Agent 扮演不同角色协作完成任务。",
+      "links": [],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "InstructGPT",
+      "aliases": [],
+      "type": "entity",
+      "definition": "OpenAI 用人类反馈强化学习对齐的 GPT-3 指令微调模型，奠定 RLHF 三步范式。",
+      "links": [
+        "强化学习"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "AgentGuide",
+      "aliases": [
+        "agentguide"
+      ],
+      "type": "entity",
+      "definition": "datawhalechina 开源的 Agent 工程化学习指南仓库，涵盖 LangGraph、工具调用、记忆等内容。",
+      "links": [
+        "nanobot",
+        "OpenClaw"
+      ],
+      "confidence": 0.75,
+      "sources": []
+    },
+    {
+      "canonical": "Rollout",
+      "aliases": [
+        "rollout"
+      ],
+      "type": "concept",
+      "definition": "强化学习中让策略与环境交互、批量生成轨迹样本的过程，是训练数据的主要来源。",
+      "links": [
+        "training",
+        "强化学习",
+        "流水线"
+      ],
+      "confidence": 0.82,
+      "sources": []
+    },
+    {
+      "canonical": "神经网络",
+      "aliases": [],
+      "type": "concept",
+      "definition": "由多层神经元组成、通过参数学习输入输出映射的机器学习模型。",
+      "links": [
+        "卷积",
+        "残差连接",
+        "解码器"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "卷积",
+      "aliases": [
+        "convolution"
+      ],
+      "type": "concept",
+      "definition": "用滑动窗口核对局部区域做加权求和的特征提取运算，常用于图像与序列建模。",
+      "links": [
+        "神经网络"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "残差连接",
+      "aliases": [
+        "残差",
+        "residual"
+      ],
+      "type": "concept",
+      "definition": "把子层输入与输出相加（LayerNorm(x+Sublayer(x))），使信息跨层传递、梯度更易回传。",
+      "links": [
+        "解码器",
+        "神经网络"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "点积",
+      "aliases": [
+        "dot product",
+        "内积"
+      ],
+      "type": "concept",
+      "definition": "向量对应分量相乘再求和的运算，注意力中用来衡量 query 与 key 的相似度。",
+      "links": [
+        "相似度",
+        "head"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "相似度",
+      "aliases": [],
+      "type": "concept",
+      "definition": "衡量两个向量或文本语义接近程度的指标，常用点积或余弦计算。",
+      "links": [
+        "点积"
+      ],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "head",
+      "aliases": [
+        "注意力头"
+      ],
+      "type": "concept",
+      "definition": "多头注意力中并行执行一次注意力计算的单个头。",
+      "links": [
+        "Concat",
+        "Linear",
+        "点积"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "Concat",
+      "aliases": [
+        "拼接"
+      ],
+      "type": "concept",
+      "definition": "把多个向量首尾连接成一个长向量的操作，多头注意力中用于合并各头输出。",
+      "links": [
+        "head",
+        "Linear"
+      ],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "Linear",
+      "aliases": [
+        "线性层",
+        "线性投影"
+      ],
+      "type": "concept",
+      "definition": "对输入做可学习线性变换的层，多头注意力中用于生成 Q/K/V 和输出投影。",
+      "links": [
+        "head",
+        "Concat"
+      ],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "TUI",
+      "aliases": [
+        "终端 UI",
+        "TERMINAL UI"
+      ],
+      "type": "concept",
+      "definition": "终端用户界面，在命令行中提供全屏交互的界面形式。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "Chrome",
+      "aliases": [],
+      "type": "entity",
+      "definition": "Google 推出的网页浏览器，本库中用于让 Agent 操作用户真实浏览器。",
+      "links": [],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "Windows",
+      "aliases": [],
+      "type": "entity",
+      "definition": "微软推出的桌面操作系统，本库中作为 DSH 安装平台之一。",
+      "links": [],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "代理",
+      "aliases": [
+        "子代理"
+      ],
+      "type": "concept",
+      "definition": "在 AI Agent 语境中指可自主执行任务的智能体，本库中特指子代理。",
+      "links": [],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "Reddit",
+      "aliases": [],
+      "type": "entity",
+      "definition": "美国社交新闻聚合与讨论平台，用户可发帖、投票和评论。",
+      "links": [
+        "RSS"
+      ],
+      "confidence": 0.95,
+      "sources": []
+    },
+    {
+      "canonical": "RSS",
+      "aliases": [
+        "Really Simple Syndication"
+      ],
+      "type": "concept",
+      "definition": "一种用 XML 订阅网站更新内容的聚合格式。",
+      "links": [
+        "Reddit"
+      ],
+      "confidence": 0.95,
+      "sources": []
+    },
+    {
+      "canonical": "Word",
+      "aliases": [
+        "Microsoft Word"
+      ],
+      "type": "entity",
+      "definition": "微软的文字处理软件，常用于编辑文档。",
+      "links": [],
+      "confidence": 0.95,
+      "sources": []
+    },
+    {
+      "canonical": "Obsidian",
+      "aliases": [],
+      "type": "entity",
+      "definition": "支持双向链接和本地 Markdown 的知识管理软件。",
+      "links": [],
+      "confidence": 0.95,
+      "sources": []
+    },
+    {
+      "canonical": "模块化",
+      "aliases": [],
+      "type": "concept",
+      "definition": "将复杂系统拆分为可独立开发、组合的模块的设计方法。",
+      "links": [],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "Dify",
+      "aliases": [],
+      "type": "entity",
+      "definition": "可视化、低代码的 AI 应用与 Agent 开发平台。",
+      "links": [
+        "BaaS",
+        "API"
+      ],
+      "confidence": 0.95,
+      "sources": []
+    },
+    {
+      "canonical": "LlamaIndex",
+      "aliases": [],
+      "type": "entity",
+      "definition": "面向 LLM 应用的数据框架，常用于 RAG 与 Agent 开发。",
+      "links": [
+        "Dify"
+      ],
+      "confidence": 0.95,
+      "sources": []
+    },
+    {
+      "canonical": "BaaS",
+      "aliases": [
+        "Backend as a Service",
+        "后端即服务"
+      ],
+      "type": "concept",
+      "definition": "后端即服务，将认证、存储、推送等后端能力以云服务/API 提供。",
+      "links": [
+        "Dify",
+        "API"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "Thought",
+      "aliases": [],
+      "type": "concept",
+      "definition": "ReAct 循环中模型分析现状并规划下一步的思考步骤。",
+      "links": [
+        "Planning"
+      ],
+      "confidence": 0.75,
+      "sources": []
+    },
+    {
+      "canonical": "Server",
+      "aliases": [
+        "服务器"
+      ],
+      "type": "concept",
+      "definition": "MCP 架构中向客户端暴露资源、工具等能力的服务端组件。",
+      "links": [
+        "API"
+      ],
+      "confidence": 0.65,
+      "sources": []
+    },
+    {
+      "canonical": "声音克隆",
+      "aliases": [],
+      "type": "concept",
+      "definition": "用少量语音样本复制特定人音色、生成新语音的技术。",
+      "links": [],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "真实浏览器",
+      "aliases": [
+        "REAL BROWSER"
+      ],
+      "type": "concept",
+      "definition": "让 Agent 直接操作用户正在使用、保留登录与 Cookie 的浏览器，而非无登录态副本。",
+      "links": [
+        "登录态"
+      ],
+      "confidence": 0.65,
+      "sources": []
+    },
+    {
+      "canonical": "登录态",
+      "aliases": [
+        "登录状态"
+      ],
+      "type": "concept",
+      "definition": "浏览器中保持用户已登录会话的状态（Cookie 等），可被 Agent 复用以访问平台内容。",
+      "links": [
+        "真实浏览器"
+      ],
+      "confidence": 0.65,
+      "sources": []
+    },
+    {
+      "canonical": "相关性分数",
+      "aliases": [],
+      "type": "concept",
+      "definition": "query 与各 key 点积得到的匹配程度数值，经缩放和 softmax 后作为注意力权重。",
+      "links": [
+        "子空间"
+      ],
+      "confidence": 0.75,
+      "sources": []
+    },
+    {
+      "canonical": "子空间",
+      "aliases": [],
+      "type": "concept",
+      "definition": "多头注意力中每个头通过线性投影独立关注的低维表示空间，用于捕捉不同类型关联。",
+      "links": [
+        "相关性分数"
+      ],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "有理化",
+      "aliases": [],
+      "type": "concept",
+      "definition": "数学中通过乘共轭式去掉根号，把根式极限化为可求形式的方法。",
+      "links": [],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "信息图",
+      "aliases": [],
+      "type": "concept",
+      "definition": "用图表、图形和简短文字组合呈现信息的视觉化内容形式。",
+      "links": [],
+      "confidence": 0.6,
+      "sources": []
+    },
+    {
+      "canonical": "召回",
+      "aliases": [],
+      "type": "concept",
+      "definition": "检索环节中从候选集中找出相关内容的过程，常与 Rerank 配合。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "episode",
+      "aliases": [],
+      "type": "concept",
+      "definition": "强化学习中从初始状态到终止状态的一次完整交互回合，长度可长可短。",
+      "links": [
+        "Reward"
+      ],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "Anthropic",
+      "aliases": [],
+      "type": "entity",
+      "definition": "开发 Claude 系列模型的 AI 公司，提出 HH-RLHF 等对齐工作。",
+      "links": [
+        "Reward"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "搜索引擎",
+      "aliases": [
+        "engine"
+      ],
+      "type": "entity",
+      "definition": "按关键词返回检索结果的系统，RAG 与 Search-R1 等让模型自主调用它获取外部信息。",
+      "links": [
+        "Reasoning"
+      ],
+      "confidence": 0.6,
+      "sources": []
+    },
+    {
+      "canonical": "GPU",
+      "aliases": [],
+      "type": "entity",
+      "definition": "并行计算芯片，用于大模型训练与推理，其利用率直接影响训练吞吐。",
+      "links": [],
+      "confidence": 0.75,
+      "sources": []
+    },
+    {
+      "canonical": "Encoder",
+      "aliases": [
+        "encoder"
+      ],
+      "type": "concept",
+      "definition": "Transformer 的编码器，由 6 层相同结构堆叠，负责把输入序列编码为含上下文信息的表示。",
+      "links": [
+        "Embedding"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "方差",
+      "aliases": [],
+      "type": "concept",
+      "definition": "衡量一组数值离散程度的统计量，文中用来推导注意力分数为何要除以 √d_k。",
+      "links": [],
+      "confidence": 0.6,
+      "sources": []
+    },
+    {
+      "canonical": "Node",
+      "aliases": [],
+      "type": "entity",
+      "definition": "JavaScript 运行时，本库指随 DSH 发行版一起打包的 Node 运行环境。",
+      "links": [
+        "OpenPencil"
+      ],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "OpenPencil",
+      "aliases": [
+        "openpencil"
+      ],
+      "type": "entity",
+      "definition": "一款设计工具，可让 Agent 创建、编辑、预览和渲染设计稿。",
+      "links": [],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "沙箱",
+      "aliases": [],
+      "type": "concept",
+      "definition": "隔离运行环境，用于限制 Agent 与插件运行时对模型、并发、预算和权限的访问。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "macOS",
+      "aliases": [],
+      "type": "entity",
+      "definition": "苹果桌面操作系统，DSH 提供 macOS 安装包。",
+      "links": [
+        "Linux",
+        "Node"
+      ],
+      "confidence": 0.6,
+      "sources": []
+    },
+    {
+      "canonical": "Linux",
+      "aliases": [],
+      "type": "entity",
+      "definition": "开源桌面操作系统，DSH 提供 Linux 安装包。",
+      "links": [
+        "macOS"
+      ],
+      "confidence": 0.6,
+      "sources": []
+    },
+    {
+      "canonical": "AutoCLI",
+      "aliases": [],
+      "type": "entity",
+      "definition": "Hermes 中用于读取各大平台内容、可复用 Chrome 登录态的工具。",
+      "links": [
+        "Hermes"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "hot100",
+      "aliases": [
+        "力扣hot100",
+        "LeetCode Hot 100"
+      ],
+      "type": "concept",
+      "definition": "力扣上的 100 道高频算法题，常用于实习面试刷题准备。",
+      "links": [],
+      "confidence": 0.65,
+      "sources": []
+    },
+    {
+      "canonical": "translate",
+      "aliases": [
+        "translate-book",
+        "book"
+      ],
+      "type": "entity",
+      "definition": "面向长文档的翻译整理 Skill，支持 PDF/DOCX/EPUB 分段翻译与术语一致。",
+      "links": [
+        "docx"
+      ],
+      "confidence": 0.65,
+      "sources": []
+    },
+    {
+      "canonical": "Image",
+      "aliases": [
+        "Generation",
+        "Image Generation Skill"
+      ],
+      "type": "entity",
+      "definition": "优化生图与修图提示词的 Skill，用于海报、PPT 配图等视觉素材。",
+      "links": [],
+      "confidence": 0.65,
+      "sources": []
+    },
+    {
+      "canonical": "docx",
+      "aliases": [
+        "docx-cli",
+        "cli"
+      ],
+      "type": "entity",
+      "definition": "让 AI 可靠处理复杂格式 Word 文档的 Skill，可高保真编辑报告与简历。",
+      "links": [
+        "resume"
+      ],
+      "confidence": 0.6,
+      "sources": []
+    },
+    {
+      "canonical": "resume",
+      "aliases": [
+        "tailoring",
+        "resume-tailoring-skill"
+      ],
+      "type": "entity",
+      "definition": "用真实经历按岗位 JD 匹配、生成 ATS 友好简历的 Skill。",
+      "links": [
+        "InterviewMentor",
+        "docx"
+      ],
+      "confidence": 0.65,
+      "sources": []
+    },
+    {
+      "canonical": "InterviewMentor",
+      "aliases": [],
+      "type": "entity",
+      "definition": "可反复陪练的技术岗面试模拟 Skill，含代码题与系统设计训练。",
+      "links": [
+        "resume"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "Reach",
+      "aliases": [
+        "Agent-Reach",
+        "reach",
+        "agent-reach"
+      ],
+      "type": "entity",
+      "definition": "让 AI Agent 接入互联网、可搜索并读取多个平台内容的开源项目。",
+      "links": [
+        "caveman"
+      ],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "caveman",
+      "aliases": [],
+      "type": "entity",
+      "definition": "Codex 的“山顶洞人”模式 Skill，压缩输出以节省 Token 消耗。",
+      "links": [
+        "Reach"
+      ],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "Humanizer",
+      "aliases": [
+        "Humanizer-zh"
+      ],
+      "type": "entity",
+      "definition": "Codex 的润色 Skill，把中文技术文本改得更像人写、去掉 AI 腔。",
+      "links": [],
+      "confidence": 0.75,
+      "sources": []
+    },
+    {
+      "canonical": "Google",
+      "aliases": [
+        "谷歌"
+      ],
+      "type": "entity",
+      "definition": "搜索引擎与科技公司，此处指 agent-reach 可调用的联网搜索渠道。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "xelatex",
+      "aliases": [
+        "XeLaTeX"
+      ],
+      "type": "entity",
+      "definition": "支持 Unicode 与中文字体的 LaTeX 编译引擎，模板常需多遍编译才能生成目录。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "南京大学",
+      "aliases": [],
+      "type": "entity",
+      "definition": "中国高校，笔记中涉及其天文与空间科学学院的研究生招生与考试信息。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "Anxiety",
+      "aliases": [],
+      "type": "concept",
+      "definition": "以持续紧张、过度担忧为核心特征的一类焦虑性心理障碍。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "Dermatitis",
+      "aliases": [],
+      "type": "concept",
+      "definition": "皮肤炎症的总称，包含特应性皮炎、接触性皮炎等类型。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "分销",
+      "aliases": [],
+      "type": "concept",
+      "definition": "产品从生产者经批发商、代理商等中间环节流向零售商和消费者的渠道过程。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "MoneyPrinterTurbo",
+      "aliases": [],
+      "type": "entity",
+      "definition": "输入主题即可自动生成脚本、素材、配音、字幕和配乐的短视频生成工具。",
+      "links": [
+        "Remotion",
+        "OpenMontage"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "MediaCrawler",
+      "aliases": [],
+      "type": "entity",
+      "definition": "采集笔记、视频、评论和用户数据，用于竞品分析的内容采集工具。",
+      "links": [
+        "TrendRadar"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "TrendRadar",
+      "aliases": [],
+      "type": "entity",
+      "definition": "聚合热点、RSS 与关键词，并做筛选、翻译、分析和推送的选题工具。",
+      "links": [
+        "MediaCrawler"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "Remotion",
+      "aliases": [],
+      "type": "entity",
+      "definition": "用 React 与代码控制动画、字幕和音频，并支持批量渲染的视频框架。",
+      "links": [
+        "OpenMontage",
+        "MoneyPrinterTurbo"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "OpenMontage",
+      "aliases": [],
+      "type": "entity",
+      "definition": "由多个 Agent 串联策划、脚本、素材、配音、剪辑与复核的制片工具。",
+      "links": [
+        "Remotion"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "Postiz",
+      "aliases": [],
+      "type": "entity",
+      "definition": "统一管理多平台排期、发布、媒体库与数据分析的运营工具。",
+      "links": [
+        "baoyu"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "nuwa",
+      "aliases": [
+        "nuwa-skill"
+      ],
+      "type": "entity",
+      "definition": "把人物资料整理成可复用选题视角与表达框架的 Skill。",
+      "links": [
+        "baoyu"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "baoyu",
+      "aliases": [
+        "baoyu-skills"
+      ],
+      "type": "entity",
+      "definition": "覆盖文章、封面、插图、信息图、字幕、翻译与发布的视觉内容 Skill 集合。",
+      "links": [
+        "nuwa",
+        "Postiz"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "CrewAI",
+      "aliases": [
+        "crew",
+        "CrewAl"
+      ],
+      "type": "entity",
+      "definition": "基于 Python 的多智能体协作编排框架，用 crew 组织各司其职的 agent。 CrewAI 中由多个角色智能体组成的协作团队。",
+      "links": [
+        "Plan",
+        "tool"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "隐藏状态",
+      "aliases": [],
+      "type": "concept",
+      "definition": "RNN/LSTM 等模型逐位置传递序列信息的内部状态向量。",
+      "links": [
+        "表示子空间"
+      ],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "表示子空间",
+      "aliases": [],
+      "type": "concept",
+      "definition": "多头注意力中每个头独立关注的特征子空间，用于捕捉不同类型的关系。",
+      "links": [
+        "隐藏状态"
+      ],
+      "confidence": 0.65,
+      "sources": []
+    },
+    {
+      "canonical": "Observation",
+      "aliases": [],
+      "type": "concept",
+      "definition": "ReAct 循环中的一步：观察工具返回的结果并反馈给模型。",
+      "links": [],
+      "confidence": 0.55,
+      "sources": []
+    },
+    {
+      "canonical": "前馈网络",
+      "aliases": [],
+      "type": "concept",
+      "definition": "Transformer 每层中逐位置应用的两层全连接神经网络。",
+      "links": [],
+      "confidence": 0.95,
+      "sources": []
+    },
+    {
+      "canonical": "更新日志",
+      "aliases": [],
+      "type": "concept",
+      "definition": "记录软件每次版本更新中新增、修复与变更内容的文档。",
+      "links": [],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "发行版",
+      "aliases": [],
+      "type": "concept",
+      "definition": "把软件及其运行环境打包后统一发布的整套版本。",
+      "links": [],
+      "confidence": 0.75,
+      "sources": []
+    },
+    {
+      "canonical": "内容资产",
+      "aliases": [],
+      "type": "concept",
+      "definition": "可复用的文章、封面、插图、字幕等创作素材。",
+      "links": [],
+      "confidence": 0.65,
+      "sources": []
+    },
+    {
+      "canonical": "多轮交互",
+      "aliases": [],
+      "type": "concept",
+      "definition": "模型或智能体与用户、环境进行多轮往复交互的过程。",
+      "links": [
+        "推理过程"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "推理过程",
+      "aliases": [],
+      "type": "concept",
+      "definition": "模型在给出答案前生成的中间思考步骤。",
+      "links": [
+        "多轮交互"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "参数更新",
+      "aliases": [],
+      "type": "concept",
+      "definition": "根据损失梯度调整模型权重，使模型逐步优化的过程。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "自然语言",
+      "aliases": [],
+      "type": "concept",
+      "definition": "人类日常使用的语言，如中文、英文，区别于编程语言。",
+      "links": [],
+      "confidence": 0.75,
+      "sources": []
+    },
+    {
+      "canonical": "通用注意力",
+      "aliases": [
+        "encoder-decoder attention"
+      ],
+      "type": "concept",
+      "definition": "query 与 key/value 来自不同序列的注意力，即论文中的 encoder-decoder attention。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "推理能力",
+      "aliases": [
+        "Reasoning Capability"
+      ],
+      "type": "concept",
+      "definition": "模型进行多步逻辑推导、得出答案的能力，可由强化学习激发。",
+      "links": [
+        "大语言模型"
+      ],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "个人知识库",
+      "aliases": [],
+      "type": "concept",
+      "definition": "把零散笔记整理成可检索、可复用的个人资料库。",
+      "links": [],
+      "confidence": 0.6,
+      "sources": []
+    },
+    {
+      "canonical": "nanobot",
+      "aliases": [],
+      "type": "entity",
+      "definition": "一个适合学习 Agent 开发的开源项目。",
+      "links": [
+        "OpenClaw",
+        "AgentGuide"
+      ],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "OpenClaw",
+      "aliases": [],
+      "type": "entity",
+      "definition": "一个适合学习 Agent 开发的工业级开源项目。",
+      "links": [
+        "nanobot",
+        "AgentGuide"
+      ],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "文献检索",
+      "aliases": [],
+      "type": "concept",
+      "definition": "查找、筛选并获取研究文献的方法与过程。",
+      "links": [],
+      "confidence": 0.82,
+      "sources": []
+    },
+    {
+      "canonical": "数据处理",
+      "aliases": [],
+      "type": "concept",
+      "definition": "对原始数据进行清洗、转换、分析等处理的技术过程。",
+      "links": [],
+      "confidence": 0.78,
+      "sources": []
+    },
+    {
+      "canonical": "Autoresearch",
+      "aliases": [],
+      "type": "entity",
+      "definition": "AI Research Skills 中按研究阶段调用对应能力的编排层。",
+      "links": [
+        "PEFT"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "PEFT",
+      "aliases": [
+        "参数高效微调"
+      ],
+      "type": "concept",
+      "definition": "参数高效微调，只训练少量参数来适配大模型。",
+      "links": [
+        "Autoresearch"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "TRL",
+      "aliases": [],
+      "type": "entity",
+      "definition": "Transformer Reinforcement Learning，基于 Transformer 做强化学习后训练的库。",
+      "links": [
+        "vLLM"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "vLLM",
+      "aliases": [],
+      "type": "entity",
+      "definition": "面向大模型的高吞吐推理部署与服务引擎。",
+      "links": [
+        "TRL"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "LangChain4j",
+      "aliases": [],
+      "type": "entity",
+      "definition": "面向 Java 的 LLM 应用开发框架，支持 RAG、工具调用与护栏。",
+      "links": [
+        "Rerank"
+      ],
+      "confidence": 0.88,
+      "sources": []
+    },
+    {
+      "canonical": "Rerank",
+      "aliases": [],
+      "type": "concept",
+      "definition": "对初步召回的结果再做重排序，以提升检索相关性。",
+      "links": [
+        "LangChain4j"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "Geospatial",
+      "aliases": [
+        "地理位置",
+        "地理位置 (Geospatial)"
+      ],
+      "type": "concept",
+      "definition": "Redis 中基于 Zset 存储经纬度、支持附近查找与距离计算的地理数据结构。",
+      "links": [
+        "Zset",
+        "GeoHash"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "Zset",
+      "aliases": [
+        "有序集合"
+      ],
+      "type": "concept",
+      "definition": "Redis 的有序集合结构，按分值排序，是地理位置的底层实现。",
+      "links": [
+        "Geospatial"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "GeoHash",
+      "aliases": [],
+      "type": "concept",
+      "definition": "把经纬度编码成字符串的地理编码算法，用于附近查找。",
+      "links": [
+        "Geospatial"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "Stream",
+      "aliases": [
+        "流数据",
+        "数据流"
+      ],
+      "type": "concept",
+      "definition": "Redis 的流数据结构，用作支持消费组与回溯的高性能消息队列。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "BitMap",
+      "aliases": [
+        "位图"
+      ],
+      "type": "concept",
+      "definition": "按位存储二值状态的 Redis 结构，用于签到、去重等场景。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "哈希",
+      "aliases": [],
+      "type": "concept",
+      "definition": "把输入映射为固定长度值的函数，布隆过滤器靠它定位位数组。",
+      "links": [],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "线程",
+      "aliases": [],
+      "type": "concept",
+      "definition": "程序执行的最小调度单位，Redis 请求处理单线程、部分 I/O 用后台线程。",
+      "links": [],
+      "confidence": 0.6,
+      "sources": []
+    },
+    {
+      "canonical": "容器化",
+      "aliases": [],
+      "type": "concept",
+      "definition": "将应用及其依赖打包到容器中运行，实现环境隔离与可移植。",
+      "links": [],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "知识图谱",
+      "aliases": [],
+      "type": "concept",
+      "definition": "以图结构组织实体及其关系，用于表示和查询知识。",
+      "links": [],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "监督",
+      "aliases": [
+        "supervised"
+      ],
+      "type": "concept",
+      "definition": "用人工标注的输入与输出样本训练模型，例如监督微调（SFT）。",
+      "links": [],
+      "confidence": 0.55,
+      "sources": []
+    },
+    {
+      "canonical": "labeler",
+      "aliases": [
+        "标注员"
+      ],
+      "type": "concept",
+      "definition": "RLHF 流程中演示期望输出、或对模型输出优劣进行排序的人类标注人员。",
+      "links": [
+        "强化学习"
+      ],
+      "confidence": 0.78,
+      "sources": []
+    },
+    {
+      "canonical": "损失",
+      "aliases": [
+        "损失函数",
+        "loss"
+      ],
+      "type": "concept",
+      "definition": "衡量模型预测与目标差距、训练中最小化的目标函数。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "Qwen2",
+      "aliases": [
+        "Qwen2.5"
+      ],
+      "type": "entity",
+      "definition": "阿里通义千问 Qwen2.5 系列开源大语言模型，常作训练基座。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "training",
+      "aliases": [],
+      "type": "concept",
+      "definition": "用收集到的数据或轨迹更新模型参数的阶段。",
+      "links": [
+        "Rollout",
+        "强化学习"
+      ],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "状态机",
+      "aliases": [],
+      "type": "concept",
+      "definition": "用有限状态及转移规则描述系统行为的模型，常用于 Agent 工作流编排。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "Agentic",
+      "aliases": [
+        "Agentic RL",
+        "Agentic Reinforcement Learning",
+        "agentic",
+        "Agentic RAG"
+      ],
+      "type": "concept",
+      "definition": "让模型以智能体方式与环境交互、通过强化学习优化的技术方向。",
+      "links": [
+        "datawhalechina",
+        "Policy"
+      ],
+      "confidence": 0.65,
+      "sources": []
+    },
+    {
+      "canonical": "datawhalechina",
+      "aliases": [],
+      "type": "entity",
+      "definition": "开源组织 Datawhale 的 GitHub 账号，维护 all-in-rag 等 AI 教程仓库。",
+      "links": [
+        "Agentic"
+      ],
+      "confidence": 0.65,
+      "sources": []
+    },
+    {
+      "canonical": "Keys",
+      "aliases": [
+        "Key",
+        "Key 向量",
+        "key",
+        "键",
+        "键向量"
+      ],
+      "type": "concept",
+      "definition": "注意力机制中与 Query 点积计算相关性分数的键向量。",
+      "links": [
+        "Values"
+      ],
+      "confidence": 0.82,
+      "sources": []
+    },
+    {
+      "canonical": "桌宠",
+      "aliases": [
+        "宠物"
+      ],
+      "type": "concept",
+      "definition": "显示在界面或桌面上的虚拟宠物，会跟随 Agent 状态变化并与用户互动。",
+      "links": [],
+      "confidence": 0.55,
+      "sources": []
+    },
+    {
+      "canonical": "IDE",
+      "aliases": [],
+      "type": "concept",
+      "definition": "集成开发环境，集代码编辑、终端、调试等功能于一体的开发工具。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "Cookie",
+      "aliases": [],
+      "type": "concept",
+      "definition": "浏览器为网站保存的小段数据，常用于维持登录状态和会话。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "diff",
+      "aliases": [
+        "Diff"
+      ],
+      "type": "concept",
+      "definition": "比较两个文本或文件版本差异的表示或功能。",
+      "links": [
+        "快照"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "快照",
+      "aliases": [
+        "snapshot",
+        "Snapshot"
+      ],
+      "type": "concept",
+      "definition": "某一时刻系统状态或运行结果的只读副本，可用于恢复与重跑。",
+      "links": [
+        "diff"
+      ],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "分段",
+      "aliases": [
+        "分块",
+        "chunking"
+      ],
+      "type": "concept",
+      "definition": "将长文本或上下文切分成较小片段再处理的方法。",
+      "links": [],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "Ponytail",
+      "aliases": [],
+      "type": "entity",
+      "definition": "专为 Coding Agent 设计的开发规则集，约束 AI 优先写出简单可靠的代码。",
+      "links": [],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "VoiceStudio",
+      "aliases": [],
+      "type": "entity",
+      "definition": "本地运行的 AI 声音工作室，集声音克隆、配音与语音生成于一体。",
+      "links": [],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "Hindsight",
+      "aliases": [],
+      "type": "entity",
+      "definition": "为 AI Agent 增加长期记忆、使其记住并利用过往经历的项目。",
+      "links": [
+        "Paperclip"
+      ],
+      "confidence": 0.88,
+      "sources": []
+    },
+    {
+      "canonical": "Paperclip",
+      "aliases": [],
+      "type": "entity",
+      "definition": "多 Agent 管理平台，可像管理员工一样创建并协调多个 Agent 协作。",
+      "links": [
+        "Hindsight",
+        "Orca"
+      ],
+      "confidence": 0.88,
+      "sources": []
+    },
+    {
+      "canonical": "Orca",
+      "aliases": [],
+      "type": "entity",
+      "definition": "多 Coding Agent 并行管理工具，让多个 AI 同时处理不同开发任务。",
+      "links": [
+        "Paperclip"
+      ],
+      "confidence": 0.88,
+      "sources": []
+    },
+    {
+      "canonical": "OpenShell",
+      "aliases": [],
+      "type": "entity",
+      "definition": "为 AI Agent 设计的安全运行环境，让 Agent 在受控环境中执行任务。",
+      "links": [],
+      "confidence": 0.88,
+      "sources": []
+    },
+    {
+      "canonical": "Univer",
+      "aliases": [],
+      "type": "entity",
+      "definition": "让 AI Agent 能够操作表格、文档、PPT、PDF 等 Office 文件的工具。",
+      "links": [],
+      "confidence": 0.88,
+      "sources": []
+    },
+    {
+      "canonical": "力扣",
+      "aliases": [
+        "LeetCode"
+      ],
+      "type": "entity",
+      "definition": "中文算法刷题平台，常用于准备技术面试与实习笔试。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "tdd",
+      "aliases": [
+        "测试驱动开发",
+        "TDD"
+      ],
+      "type": "concept",
+      "definition": "先写测试、再写实现并用测试验证的软件开发方法。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "triage",
+      "aliases": [
+        "Triage"
+      ],
+      "type": "entity",
+      "definition": "一个 AI Skill，用于自动整理 Bug 与 Issue、分类并判断处理优先级。",
+      "links": [
+        "tdd"
+      ],
+      "confidence": 0.6,
+      "sources": []
+    },
+    {
+      "canonical": "Twitter",
+      "aliases": [
+        "X"
+      ],
+      "type": "entity",
+      "definition": "海外社交媒体平台，AutoCLI 可借助 Chrome 登录态读取其中的内容。",
+      "links": [
+        "Medium"
+      ],
+      "confidence": 0.75,
+      "sources": []
+    },
+    {
+      "canonical": "Medium",
+      "aliases": [],
+      "type": "entity",
+      "definition": "海外博客写作与发布平台，被视为 Agent 抓取内容的素材来源之一。",
+      "links": [
+        "Twitter"
+      ],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "闪卡",
+      "aliases": [
+        "闪卡和练习"
+      ],
+      "type": "concept",
+      "definition": "正面为问题、背面为答案，用于记忆与自测的卡片。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "导图",
+      "aliases": [
+        "思维导图",
+        "Canvas 思维导图"
+      ],
+      "type": "concept",
+      "definition": "用节点和连线组织概念关系的可视化工具。",
+      "links": [],
+      "confidence": 0.75,
+      "sources": []
+    },
+    {
+      "canonical": "百度",
+      "aliases": [],
+      "type": "entity",
+      "definition": "中国互联网公司，旗下有百度搜索、百度网盘等产品。",
+      "links": [],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "pdf",
+      "aliases": [
+        "PDF"
+      ],
+      "type": "entity",
+      "definition": "便携式文档格式，用于跨平台固定版式地展示、打印与分发文档。",
+      "links": [
+        "导言"
+      ],
+      "confidence": 0.75,
+      "sources": []
+    },
+    {
+      "canonical": "考纲",
+      "aliases": [],
+      "type": "concept",
+      "definition": "考试大纲，官方规定考试范围、科目与要求的文件。",
+      "links": [
+        "调剂"
+      ],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "架构设计",
+      "aliases": [],
+      "type": "concept",
+      "definition": "对软件系统的模块划分、交互方式与部署结构的整体规划。",
+      "links": [],
+      "confidence": 0.65,
+      "sources": []
+    },
+    {
+      "canonical": "bat",
+      "aliases": [],
+      "type": "entity",
+      "definition": "Windows 批处理脚本文件，按序执行命令行指令。",
+      "links": [],
+      "confidence": 0.6,
+      "sources": []
+    },
+    {
+      "canonical": "导言",
+      "aliases": [
+        "导言区"
+      ],
+      "type": "concept",
+      "definition": "LaTeX 文档中正文开始前的配置区，用于加载宏包和设置格式。",
+      "links": [
+        "宋体"
+      ],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "宋体",
+      "aliases": [
+        "SimSun"
+      ],
+      "type": "entity",
+      "definition": "中文衬线字体，LaTeX 中文排版常用 SimSun 等宋体字库。",
+      "links": [
+        "导言"
+      ],
+      "confidence": 0.65,
+      "sources": []
+    },
+    {
+      "canonical": "调剂",
+      "aliases": [],
+      "type": "concept",
+      "definition": "考研中未被第一志愿录取者申请其他院校缺额专业的过程。",
+      "links": [
+        "考纲"
+      ],
+      "confidence": 0.65,
+      "sources": []
+    },
+    {
+      "canonical": "antidepressants",
+      "aliases": [],
+      "type": "concept",
+      "definition": "用于治疗抑郁障碍的一类药物。",
+      "links": [
+        "adherence"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "adherence",
+      "aliases": [],
+      "type": "concept",
+      "definition": "患者按医嘱坚持用药或治疗的程度。",
+      "links": [
+        "antidepressants"
+      ],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "导数",
+      "aliases": [],
+      "type": "concept",
+      "definition": "描述函数在某点变化率的数学概念，是微分学的核心。",
+      "links": [],
+      "confidence": 0.95,
+      "sources": []
+    },
+    {
+      "canonical": "根号",
+      "aliases": [],
+      "type": "concept",
+      "definition": "表示开方运算的数学符号，如√x。",
+      "links": [],
+      "confidence": 0.95,
+      "sources": []
+    },
+    {
+      "canonical": "贸易壁垒",
+      "aliases": [
+        "国际贸易壁垒"
+      ],
+      "type": "concept",
+      "definition": "限制或阻碍国际商品与服务自由流动的关税及非关税措施。",
+      "links": [
+        "关税",
+        "贸易",
+        "海关"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "关税",
+      "aliases": [
+        "Tariffs",
+        "Duties"
+      ],
+      "type": "concept",
+      "definition": "政府对进出口商品征收的税种，常用于贸易保护和财政收入。",
+      "links": [
+        "贸易壁垒",
+        "海关",
+        "进口",
+        "Export",
+        "贸易"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "海关",
+      "aliases": [
+        "Customs"
+      ],
+      "type": "entity",
+      "definition": "负责监管进出境货物、征收关税并执行边境法规的政府机构。",
+      "links": [
+        "关税",
+        "贸易壁垒",
+        "进口",
+        "Export",
+        "贸易"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "贸易",
+      "aliases": [],
+      "type": "concept",
+      "definition": "商品或服务在不同市场之间进行买卖的经济活动。",
+      "links": [
+        "进口",
+        "Export",
+        "贸易壁垒",
+        "关税",
+        "海关"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "进口",
+      "aliases": [
+        "Import"
+      ],
+      "type": "concept",
+      "definition": "从境外市场购入商品或服务并运入本国的贸易活动。",
+      "links": [
+        "Export",
+        "贸易",
+        "关税",
+        "海关"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "Export",
+      "aliases": [
+        "出口"
+      ],
+      "type": "concept",
+      "definition": "将商品或服务销售到境外市场的贸易活动。",
+      "links": [
+        "进口",
+        "贸易",
+        "关税",
+        "海关"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "零售商",
+      "aliases": [
+        "Retailer",
+        "Retailers"
+      ],
+      "type": "concept",
+      "definition": "直接向最终消费者销售商品或服务的企业或个人。",
+      "links": [
+        "批发商",
+        "智能体",
+        "经销商",
+        "中间商"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "批发商",
+      "aliases": [
+        "Wholesaler",
+        "Wholesalers"
+      ],
+      "type": "concept",
+      "definition": "从生产者或上游批量采购再转售给零售商等客户的中间商。",
+      "links": [
+        "零售商",
+        "智能体",
+        "经销商",
+        "中间商"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "经销商",
+      "aliases": [
+        "Distributor",
+        "Distributors"
+      ],
+      "type": "concept",
+      "definition": "从供应商采购商品并取得转售权的分销商。",
+      "links": [
+        "智能体",
+        "中间商",
+        "批发商",
+        "零售商"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "中间商",
+      "aliases": [
+        "Middleman",
+        "Middlemen"
+      ],
+      "type": "concept",
+      "definition": "连接生产者与消费者、承担分销或交易撮合职能的渠道成员。",
+      "links": [
+        "零售商",
+        "批发商",
+        "智能体",
+        "经销商"
+      ],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "行测",
+      "aliases": [],
+      "type": "concept",
+      "definition": "公务员考试中的行政职业能力测验科目，含言语、数量、判断等模块。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "TeX",
+      "aliases": [],
+      "type": "entity",
+      "definition": "Knuth 开发的排版系统，LaTeX 等宏包在其之上构建。",
+      "links": [
+        "texlive"
+      ],
+      "confidence": 0.72,
+      "sources": []
+    },
+    {
+      "canonical": "texlive",
+      "aliases": [],
+      "type": "entity",
+      "definition": "TeX Live，跨平台的 TeX/LaTeX 发行套件，含各类宏包与工具。",
+      "links": [
+        "TeX"
+      ],
+      "confidence": 0.68,
+      "sources": []
+    },
+    {
+      "canonical": "LangFlow",
+      "aliases": [
+        "Langflow"
+      ],
+      "type": "entity",
+      "definition": "基于 LangChain 的可视化编排工具，用拖拽流程图的方式搭建 LLM 应用。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "Plan",
+      "aliases": [
+        "Execute"
+      ],
+      "type": "concept",
+      "definition": "Plan-Execute 范式：Agent 先把目标拆成子任务，再逐步执行。",
+      "links": [
+        "CrewAI"
+      ],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "牛客",
+      "aliases": [],
+      "type": "entity",
+      "definition": "面向程序员的求职刷题与面试经验分享平台（牛客网）。",
+      "links": [],
+      "confidence": 0.75,
+      "sources": []
+    },
+    {
+      "canonical": "Router",
+      "aliases": [],
+      "type": "concept",
+      "definition": "工作流中按输入意图分类并路由到不同分支的节点。",
+      "links": [],
+      "confidence": 0.75,
+      "sources": []
+    },
+    {
+      "canonical": "schema",
+      "aliases": [],
+      "type": "concept",
+      "definition": "描述接口或工具参数的数据结构规范，常以 JSON Schema 表示。",
+      "links": [
+        "tool"
+      ],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "Resource",
+      "aliases": [],
+      "type": "concept",
+      "definition": "MCP 中供 AI 只读访问的数据资源，如文档或数据库记录。",
+      "links": [
+        "tool",
+        "schema"
+      ],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "cursor",
+      "aliases": [
+        "Cursor"
+      ],
+      "type": "entity",
+      "definition": "集成 AI 的代码编辑器，支持用自然语言生成与修改代码。",
+      "links": [],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "qlora",
+      "aliases": [
+        "QLoRA"
+      ],
+      "type": "concept",
+      "definition": "在 4bit 量化基座上做 LoRA 微调的方法，大幅降低显存占用。",
+      "links": [],
+      "confidence": 0.85,
+      "sources": []
+    },
+    {
+      "canonical": "大语言模型",
+      "aliases": [
+        "模型",
+        "大模型",
+        "LLM",
+        "Model",
+        "LLMs",
+        "llm",
+        "Large Language Models"
+      ],
+      "type": "concept",
+      "definition": "经海量语料训练的大规模语言模型，本库中指LLM。",
+      "links": [
+        "智能体",
+        "人工智能",
+        "RAG",
+        "MCP",
+        "Skill",
+        "Codex",
+        "提示词",
+        "Context",
+        "Memory",
+        "AgentRL",
+        "GPT",
+        "OpenAI",
+        "DeepSeek",
+        "ReAct",
+        "Langchain",
+        "多模态",
+        "推理能力"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "智能体",
+      "aliases": [
+        "Agent",
+        "agent",
+        "Agents",
+        "agents",
+        "AGENT",
+        "AIagent",
+        "AI Agent",
+        "代理商"
+      ],
+      "type": "concept",
+      "definition": "能自主规划、调用工具并执行多步任务以达成目标的AI程序。",
+      "links": [
+        "人工智能",
+        "大语言模型",
+        "Skill",
+        "MCP",
+        "Planning",
+        "Workflow",
+        "工具调用",
+        "语言模型",
+        "插件",
+        "Hindsight",
+        "Paperclip",
+        "Orca",
+        "OpenShell",
+        "Ponytail",
+        "经销商",
+        "中间商",
+        "批发商",
+        "零售商"
+      ],
+      "confidence": 0.95,
+      "sources": []
+    },
+    {
+      "canonical": "人工智能",
+      "aliases": [
+        "Ai",
+        "AI"
+      ],
+      "type": "concept",
+      "definition": "人工智能的简称，指让机器模拟人类智能行为的技术领域。",
+      "links": [
+        "智能体",
+        "大语言模型",
+        "Skill",
+        "AIGC"
+      ],
+      "confidence": 0.65,
+      "sources": []
+    },
+    {
+      "canonical": "插件",
+      "aliases": [
+        "plugin"
+      ],
+      "type": "concept",
+      "definition": "可挂载到宿主软件中扩展功能的模块。",
+      "links": [
+        "智能体"
+      ],
+      "confidence": 0.95,
+      "sources": []
+    },
+    {
+      "canonical": "Excel",
+      "aliases": [
+        "xlsx"
+      ],
+      "type": "entity",
+      "definition": "把杂乱数据整理成可分析表格的 Skill，支持 Excel/CSV 清洗、公式与图表。",
+      "links": [],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "幂指函数",
+      "aliases": [
+        "幂指"
+      ],
+      "type": "concept",
+      "definition": "形如 u(x)^{v(x)} 的函数，求极限时常取 e^{ln} 处理。",
+      "links": [],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "序列",
+      "aliases": [
+        "sequence",
+        "序列转换"
+      ],
+      "type": "concept",
+      "definition": "按一定顺序排列的一列元素，每一项都有确定的位置。",
+      "links": [],
+      "confidence": 1.0,
+      "sources": []
+    },
+    {
+      "canonical": "多任务",
+      "aliases": [
+        "多任务训练"
+      ],
+      "type": "concept",
+      "definition": "同时训练模型完成多个任务的学习范式。",
+      "links": [],
+      "confidence": 0.8,
+      "sources": []
+    },
+    {
+      "canonical": "标注者",
+      "aliases": [
+        "人工标注者"
+      ],
+      "type": "concept",
+      "definition": "RLHF 中人工撰写或排序模型回答的数据标注人员。",
+      "links": [],
+      "confidence": 0.78,
+      "sources": []
+    },
+    {
+      "canonical": "对数",
+      "aliases": [
+        "logarithm",
+        "log"
+      ],
+      "type": "concept",
+      "definition": "指数运算的逆运算，在模型中常以对数概率形式出现。",
+      "links": [
+        "损失"
+      ],
+      "confidence": 0.65,
+      "sources": []
+    },
+    {
+      "canonical": "recurrence",
+      "aliases": [
+        "循环"
+      ],
+      "type": "concept",
+      "definition": "序列模型逐步传递隐藏状态的循环结构，Transformer 将其抛弃。",
+      "links": [
+        "Transformer"
+      ],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "索引",
+      "aliases": [],
+      "type": "concept",
+      "definition": "把关键词或向量组织起来以加速检索的数据结构。",
+      "links": [],
+      "confidence": 0.75,
+      "sources": []
+    },
+    {
+      "canonical": "Diabetes",
+      "aliases": [
+        "Diabetes Mellitus"
+      ],
+      "type": "concept",
+      "definition": "以慢性高血糖为特征的代谢性疾病，包括1型、2型等类型。",
+      "links": [],
+      "confidence": 0.75,
+      "sources": []
+    },
+    {
+      "canonical": "优势",
+      "aliases": [
+        "advantage"
+      ],
+      "type": "concept",
+      "definition": "强化学习中衡量某动作相对平均水平好多少的指标，用于计算策略梯度与归一化。",
+      "links": [],
+      "confidence": 0.55,
+      "sources": []
+    },
+    {
+      "canonical": "指令",
+      "aliases": [
+        "instruction"
+      ],
+      "type": "concept",
+      "definition": "给模型的明确任务要求，如搜索指令、指令遵循。",
+      "links": [],
+      "confidence": 0.75,
+      "sources": []
+    },
+    {
+      "canonical": "diagnosis",
+      "aliases": [],
+      "type": "concept",
+      "definition": "通过症状、检查等判断疾病种类和病情的过程或结论。",
+      "links": [],
+      "confidence": 0.65,
+      "sources": []
+    },
+    {
+      "canonical": "数据库",
+      "aliases": [],
+      "type": "concept",
+      "definition": "按一定结构组织、可被程序查询与管理数据的存储系统。",
+      "links": [],
+      "confidence": 0.6,
+      "sources": []
+    },
+    {
+      "canonical": "分支",
+      "aliases": [
+        "branch"
+      ],
+      "type": "concept",
+      "definition": "从主线分出的独立线路，可用于代码版本或会话流程的切换与回退。",
+      "links": [],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "流水线",
+      "aliases": [],
+      "type": "concept",
+      "definition": "把多个处理环节按顺序串成一条自动流转的处理链，如异步生成-训练流水线。",
+      "links": [
+        "Rollout"
+      ],
+      "confidence": 0.6,
+      "sources": []
+    },
+    {
+      "canonical": "ppt",
+      "aliases": [],
+      "type": "concept",
+      "definition": "PowerPoint 演示文稿格式，常用于课堂汇报、答辩和路演。",
+      "links": [
+        "docx"
+      ],
+      "confidence": 0.68,
+      "sources": []
+    },
+    {
+      "canonical": "scientific",
+      "aliases": [
+        "Scientific Agent Skills",
+        "scientific-agent-skills"
+      ],
+      "type": "entity",
+      "definition": "K-Dense-AI/scientific-agent-skills 科研技能库，覆盖科学数据库、Python 工具与统计分析。",
+      "links": [
+        "文献检索",
+        "nature"
+      ],
+      "confidence": 0.6,
+      "sources": []
+    },
+    {
+      "canonical": "Acting",
+      "aliases": [
+        "行动"
+      ],
+      "type": "concept",
+      "definition": "智能体在环境中执行动作的环节，常与推理交替进行。",
+      "links": [
+        "Retrieval"
+      ],
+      "confidence": 0.9,
+      "sources": []
+    },
+    {
+      "canonical": "吞吐量",
+      "aliases": [],
+      "type": "concept",
+      "definition": "系统在单位时间内处理任务或数据的数量，用于衡量训练与推理效率。",
+      "links": [],
+      "confidence": 0.82,
+      "sources": []
+    },
+    {
+      "canonical": "STAR",
+      "aliases": [],
+      "type": "concept",
+      "definition": "面试回答框架：情境、任务、行动、结果。",
+      "links": [],
+      "confidence": 0.6,
+      "sources": []
+    },
+    {
+      "canonical": "SESSION",
+      "aliases": [
+        "会话"
+      ],
+      "type": "concept",
+      "definition": "一次与 Agent 交互的完整对话过程，可恢复、分叉、压缩和导出。",
+      "links": [
+        "快照"
+      ],
+      "confidence": 0.65,
+      "sources": []
+    },
+    {
+      "canonical": "BROWSER",
+      "aliases": [
+        "浏览器"
+      ],
+      "type": "concept",
+      "definition": "承载网页访问的客户端，DSH 可内嵌或通过侧边栏操作真实浏览器。",
+      "links": [
+        "快照"
+      ],
+      "confidence": 0.6,
+      "sources": []
+    },
+    {
+      "canonical": "可维护性",
+      "aliases": [],
+      "type": "concept",
+      "definition": "软件工程质量属性，指代码被理解、修改和扩展的难易程度。",
+      "links": [],
+      "confidence": 0.55,
+      "sources": []
+    },
+    {
+      "canonical": "杭州",
+      "aliases": [],
+      "type": "entity",
+      "definition": "浙江省省会城市，本笔记列为五一热门旅游目的地。",
+      "links": [
+        "南京"
+      ],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "南京",
+      "aliases": [],
+      "type": "entity",
+      "definition": "江苏省省会城市，本笔记列为五一热门旅游目的地。",
+      "links": [
+        "杭州"
+      ],
+      "confidence": 0.7,
+      "sources": []
+    },
+    {
+      "canonical": "测试",
+      "aliases": [],
+      "type": "concept",
+      "definition": "验证代码、想法或假设是否符合预期的过程。",
+      "links": [],
+      "confidence": 0.65,
+      "sources": []
+    },
+    {
+      "canonical": "布隆过滤器",
+      "aliases": [
+        "Bloom",
+        "Bloom Filter",
+        "布隆",
+        "过滤器"
+      ],
+      "type": "concept",
+      "definition": "用位数组和多个哈希函数快速判断元素是否存在的概率数据结构。",
+      "links": [],
+      "confidence": 0.9,
+      "sources": []
+    }
+  ]
+}

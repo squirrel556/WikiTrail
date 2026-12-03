@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from kb_ingest.schema import RefinedGroup
+from kb_ingest.schema import RefinedGroup, WikiPage
 from tools import dedupe_index as D
 
 pytestmark = pytest.mark.wiki_line
@@ -103,11 +103,30 @@ def test_backup_exists_refuses_to_run(tmp_path):
     assert groups_path.read_text(encoding="utf-8") == before
 
 
-def test_source_flag_is_rejected_until_phase_two(tmp_path):
-    """3.3/3.4 尚未启用：带 --source 或 --prune-files 时明确报错，不静默跳过。"""
-    groups_path = _write_groups(tmp_path / "refined_groups.json", [_g("A")])
-    assert D.main(["--groups", str(groups_path), "--source", str(tmp_path)]) == 2
-    assert D.main(["--groups", str(groups_path), "--prune-files"]) == 2
+def test_prune_is_dry_run_without_flag(tmp_path):
+    """3.4 默认只列不删：dry-run 清单给出，文件还在磁盘上。"""
+    wiki = tmp_path / "_wiki"
+    (wiki / "概念").mkdir(parents=True)
+    (wiki / "概念" / "A.md").write_text("page", encoding="utf-8")
+    (wiki / "概念" / "B.md").write_text("stale", encoding="utf-8")
+    groups = {"A": _g("A")}
+    stale = D.stale_page_files(groups, wiki)
+    assert stale == ["概念/B.md"]
+    deleted = D.prune_stale_files(groups, wiki, tmp_path / "idx.db", actually_delete=False)
+    assert deleted == [] and (wiki / "概念" / "B.md").exists()
+
+
+def test_prune_deletes_only_under_wiki_out(tmp_path):
+    """真删：删清单内的文件、保留期望文件；期望文件不动。"""
+    wiki = tmp_path / "_wiki"
+    (wiki / "概念").mkdir(parents=True)
+    (wiki / "概念" / "A.md").write_text("page", encoding="utf-8")
+    (wiki / "概念" / "B.md").write_text("stale", encoding="utf-8")
+    groups = {"A": _g("A")}
+    deleted = D.prune_stale_files(groups, wiki, tmp_path / "idx.db", actually_delete=True)
+    assert deleted == ["概念/B.md"]
+    assert (wiki / "概念" / "A.md").exists() and not (wiki / "概念" / "B.md").exists()
+
 
 def _manual_file(tmp_path, merges, owners=None):
     path = tmp_path / "manual_merges.json"
@@ -154,12 +173,13 @@ def test_manual_merges_missing_page_errors(tmp_path):
 
 
 def test_manual_merges_can_create_main_from_config_name(tmp_path):
-    """主词是配置给的新名（更完整的规范名）：以被并词为骨架新建页，报告里标明。"""
+    """主词是配置给的新名（更完整的规范名）：create_if_missing: true 时以被并词为骨架新建页。"""
     groups_path = _write_groups(tmp_path / "refined_groups.json", [
         _g("alpha", aliases=["a1"]),
         _g("alt"),
     ])
-    manual = _manual_file(tmp_path, [{"main": "Alpha Full", "into": ["alpha", "alt"], "reason": "取规范名"}])
+    manual = _manual_file(tmp_path, [{"main": "Alpha Full", "into": ["alpha", "alt"],
+                                     "create_if_missing": True, "reason": "取规范名"}])
     report = D.repair(groups_path, tmp_path / "report.json", manual_path=manual)
     groups = {g["canonical"]: g for g in _read(groups_path)["groups"]}
 
@@ -167,6 +187,28 @@ def test_manual_merges_can_create_main_from_config_name(tmp_path):
     assert groups["Alpha Full"]["aliases"] == ["alpha", "a1", "alt"]
     item = report["manual_merges"]["groups"][0]
     assert item["main_created"] is True and item["main"] == "Alpha Full"
+
+
+def test_manual_merges_missing_main_without_create_flag_errors(tmp_path):
+    """W23 第六步：主词缺失而配置没声明 create_if_missing → 报错（不再隐式新建）。"""
+    groups_path = _write_groups(tmp_path / "refined_groups.json", [_g("alpha")])
+    manual = _manual_file(tmp_path, [{"main": "Alpha Full", "into": ["alpha"], "reason": "x"}])
+    before = groups_path.read_text(encoding="utf-8")
+
+    with pytest.raises(ValueError) as exc:
+        D.repair(groups_path, tmp_path / "report.json", manual_path=manual)
+    assert "Alpha Full" in str(exc.value)
+    assert groups_path.read_text(encoding="utf-8") == before
+
+
+def test_manual_merges_create_if_missing_false_errors(tmp_path):
+    """create_if_missing 显式为 false → 同样报错：新建页必须显式授权。"""
+    groups_path = _write_groups(tmp_path / "refined_groups.json", [_g("alpha")])
+    manual = _manual_file(tmp_path, [{"main": "Alpha Full", "into": ["alpha"],
+                                     "create_if_missing": False, "reason": "x"}])
+
+    with pytest.raises(ValueError):
+        D.repair(groups_path, tmp_path / "report.json", manual_path=manual)
 
 
 def test_manual_merges_never_drop_links(tmp_path):
@@ -215,3 +257,125 @@ def test_alias_owners_remove_alias_from_other_pages(tmp_path):
             "reason": "manual: 归模型粒度（唯一归属 Beta）",
             "phase": "manual-owner"} in report["alias_removals"]
 
+
+
+# ============== W23 第三批 · 正文迁移测试 ==============
+
+def _contents(path, entries):
+    """entries: list[(canonical, summary)] -> page_contents.json"""
+    payload = {"fingerprint": "fp-test", "count": len(entries),
+               "items": [{"canonical": c, "summary": s, "points": [], "link_notes": [],
+                          "sources": [], "evidence": []} for c, s in entries]}
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def test_migrate_keeps_main_content_and_drops_donor(tmp_path):
+    """主词已有正文：保留主词的（不覆盖），被并词条目删除，报告记『主词已有正文』。"""
+    groups = {"工具调用": _g("工具调用", ["Function", "call"])}
+    contents = {
+        "工具调用": WikiPage(canonical="工具调用", summary="主词综述"),
+        "Function": WikiPage(canonical="Function", summary="被并词综述"),
+    }
+    new, report = D.migrate_page_contents(contents, groups, [{"main": "工具调用", "into": ["Function"]}])
+    assert set(new) == {"工具调用"}
+    assert new["工具调用"].summary == "主词综述"
+    rec = next(r for r in report if r.get("to") == "工具调用")
+    assert rec["source"] == "工具调用" and rec["reason"] == "主词已有正文"
+
+
+def test_migrate_picks_longest_summary_when_main_has_none(tmp_path):
+    """主词无正文：从 into 挑综述最长的整条迁过来（布隆过滤器场景）。"""
+    groups = {"布隆过滤器": _g("布隆过滤器", ["Bloom", "布隆"])}
+    contents = {
+        "Bloom": WikiPage(canonical="Bloom", summary="快速判断元素是否存在的概率型结构"),
+        "布隆": WikiPage(canonical="布隆", summary=""),
+    }
+    new, report = D.migrate_page_contents(contents, groups,
+                                          [{"main": "布隆过滤器", "into": ["Bloom", "布隆"]}])
+    assert set(new) == {"布隆过滤器"}
+    assert new["布隆过滤器"].summary == "快速判断元素是否存在的概率型结构"
+    rec = next(r for r in report if r.get("to") == "布隆过滤器")
+    assert rec["source"] == "Bloom" and rec["reason"] == "取综述最长"
+
+
+def test_migrate_norm_merges_fold_old_keys(tmp_path):
+    """_norm 归并（非人工）：旧键主词已有正文时冗余丢弃；主词无正文时取综述最长。"""
+    groups = {"Python": _g("Python", ["python"]),
+              "LaTeX": _g("LaTeX", ["latex"])}
+    contents = {
+        "Python": WikiPage(canonical="Python", summary="Python 主词条"),
+        "python": WikiPage(canonical="python", summary="旧小写键"),
+        "latex": WikiPage(canonical="latex", summary="latex 旧键，主词缺正文"),
+    }
+    new, report = D.migrate_page_contents(contents, groups, [])
+    assert set(new) == {"Python", "LaTeX"}
+    assert new["LaTeX"].summary == "latex 旧键，主词缺正文"
+    dropped = [d["key"] for r in report if "dropped" in r for d in r["dropped"]]
+    assert dropped == ["python"]
+
+
+def test_validate_alignment_rejects_mismatch():
+    """对齐校验：数量或键集不一致时报错并列出差异（先校验再写盘）。"""
+    groups = {"A": _g("A"), "B": _g("B")}
+    contents = {"A": WikiPage(canonical="A")}
+    with pytest.raises(ValueError) as exc:
+        D.validate_contents_alignment(contents, groups)
+    assert "B" in str(exc.value)
+    D.validate_contents_alignment({"A": WikiPage(canonical="A"), "B": WikiPage(canonical="B")}, groups)
+
+
+def test_load_and_save_contents_roundtrip(tmp_path):
+    """读写往返：指纹不变、items 按 canonical 索引、写盘格式与 build 缓存一致。"""
+    path = _contents(tmp_path / "page_contents.json", [("智能体", "综述"), ("RAG", "")])
+    contents, fp = D.load_contents(path)
+    assert fp == "fp-test" and set(contents) == {"智能体", "RAG"}
+    D.save_contents(path, contents, fp)
+    again, fp2 = D.load_contents(path)
+    assert fp2 == "fp-test" and set(again) == set(contents)
+    data = _read(path)
+    assert data["count"] == 2 and data["fingerprint"] == "fp-test"
+    assert isinstance(data["items"], list) and len(data["items"]) == 2
+
+
+def test_unresolvable_sources_flags_bare_basenames(tmp_path):
+    """W23 v10 事故防呆：sources 传子目录时是裸文件名，按 vault 根解析不到 → 必须报出来。"""
+    import sqlite3
+    from tools.dedupe_index import _unresolvable_sources
+
+    vault = tmp_path / "vault"
+    notes_dir = vault / "Agent，抓20篇笔记"
+    notes_dir.mkdir(parents=True)
+    real = notes_dir / "note-abc.md"
+    real.write_text("正文", encoding="utf-8")
+    db = tmp_path / "idx.db"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE pages (canonical TEXT, sources TEXT)")
+    good = json.dumps(["Agent，抓20篇笔记/note-abc.md"], ensure_ascii=False)
+    bad = json.dumps(["note-abc.md"], ensure_ascii=False)
+    conn.execute("INSERT INTO pages VALUES (?, ?)", ("甲", good))
+    conn.execute("INSERT INTO pages VALUES (?, ?)", ("乙", bad))
+    conn.commit()
+    conn.close()
+
+    broken = _unresolvable_sources(db, vault)
+    assert broken == [("乙", "note-abc.md")]
+
+
+def test_unresolvable_sources_empty_when_all_resolve(tmp_path):
+    """全部可解析 → 空清单（守卫通过）。"""
+    import sqlite3
+    from tools.dedupe_index import _unresolvable_sources
+
+    vault = tmp_path / "vault"
+    (vault / "notes").mkdir(parents=True)
+    (vault / "notes" / "n1.md").write_text("x", encoding="utf-8")
+    db = tmp_path / "idx.db"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE pages (canonical TEXT, sources TEXT)")
+    conn.execute("INSERT INTO pages VALUES (?, ?)",
+                 ("甲", json.dumps(["notes/n1.md"], ensure_ascii=False)))
+    conn.commit()
+    conn.close()
+
+    assert _unresolvable_sources(db, vault) == []

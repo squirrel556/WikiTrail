@@ -460,9 +460,13 @@ def build(
         progress(f"[4/{total}] 归并同义写法：{len(kept)} → {len(groups)} 组（合并 {len(merges)} 组）")
 
         groups_file.parent.mkdir(parents=True, exist_ok=True)
-        groups_file.write_text(json.dumps(
+        # W23：原子写盘——先写 .tmp 再 replace，避免并发读者（全仓 pytest 里的
+        # 真实数据测试、后台重建与评测同时跑）读到半份 JSON 造成偶发失败。
+        _tmp_groups = groups_file.with_name(groups_file.name + ".tmp")
+        _tmp_groups.write_text(json.dumps(
             {"count": len(groups), "merges": merges, "groups": [g.model_dump() for g in groups.values()]},
             ensure_ascii=False, indent=2), encoding="utf-8")
+        _tmp_groups.replace(groups_file)
         _save_state(state_path, {"fingerprint": fp, "limit": limit, "groups": len(groups),
                                  "updated": time.strftime("%Y-%m-%d %H:%M:%S")})
 
