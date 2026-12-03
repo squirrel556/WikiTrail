@@ -251,9 +251,14 @@ def _manual_missing(groups: dict[str, RefinedGroup], merges: list[dict], owners:
     for item in merges:
         into = list(item.get("into") or [])
         absent = [w for w in into if _norm(w) not in by_norm]
-        missing_into.extend(w for w in absent if w not in missing_into)
         if _norm(item["main"]) in by_norm:
+            # 幂等（W23 收尾轮）：主词在、被并词全部不在 = 这组合并已经做过。
+            # 重跑 repair 不该因为配置里的历史决定报错——跳过并在报告里标明已应用。
+            if not absent or len(absent) == len(into):
+                continue
+            missing_into.extend(w for w in absent if w not in missing_into)
             continue
+        missing_into.extend(w for w in absent if w not in missing_into)
         explicit_create = item.get("create_if_missing") is True
         if not explicit_create or not into or len(absent) == len(into):
             missing_mains.append(item["main"])
@@ -297,8 +302,20 @@ def apply_manual_merges(
     for item in merges:
         main_norm = _norm(item["main"])
         reason = (item.get("reason") or "").strip()
-        into = [by_norm[_norm(word)] for word in item.get("into") or []]
+        configured = list(item.get("into") or [])
+        into = [by_norm[_norm(word)] for word in configured if _norm(word) in by_norm]
         into = [name for name in into if _norm(name) != main_norm]
+        if main_norm in by_norm and not into:
+            # 幂等（W23 收尾轮）：整组已应用过——账本里已留痕，重跑不重复报。
+            groups_report.append({
+                "main": item["main"], "main_created": False,
+                "into": [], "already_applied": True, "reason": reason,
+                "links_count_before": len(groups[by_norm[main_norm]].links),
+                "links_count_after": len(groups[by_norm[main_norm]].links),
+                "links_lost": [], "links_collapsed_into_main": [],
+                "aliases_added": [], "definition_inherited_from": "",
+            })
+            continue
 
         main_created = main_norm not in by_norm
         if main_created:

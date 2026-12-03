@@ -1846,6 +1846,9 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 
 **已知边界**：① 23 个陈旧页面文件在 dry-run 清单里等 --prune-files 逐类过目（17 个被并页旧拼写 SAFE、6 个 W17 unknown 孤儿、概念/Python.md 与概念/Java.md 是 entity 类型搬到实体目录后的旧产物）；② merges 账本有 10 个重复 main 与 1 条 W20 旧形状记录未清洗；③ 子空间↔表示子空间、labeler↔标注者 两对语义合并候选留人工判定；④ docs/ARCH-DIAGRAM-PROMPT.md 与 docs/architecture.svg 为用户自产文件，未入本票提交。
 
+
+**收尾轮（m09899 七步，2026-12-03 晚）**：配置追加两组人工合并（子空间←表示子空间 0.9111、labeler←标注者 0.8881）；repair 重跑前先补幂等（主词在且被并词全不在 → already_applied 空转，重跑不再报 missing_into）。真跑 307→305 组、人工合并 5 组（前 3 组空转）、共享别名 0。正文迁移：子空间 points 4 / labeler points 2 保留（pre_w23 备份里这 4 页 summary 全空，迁移取主词已有正文）。重建（驱动脚本模式）305 页、断链 0、blocks 84、综述 140、_norm 重复 0、alias 509 行 0 冲突。清理：真删 19 个文件（17 个被并页旧拼写 + 概念/Python.md + 概念/Java.md），**6 个 W17 unknown 孤儿按用户指令保留**（概念/Dot.md、概念/Process.md、概念/Stress.md、概念/子层.md、实体/huashu.md、实体/Issue.md——组早已不在 refined_groups，开头内容已单独报告）。npz 重编 digest ec8cf2f9cda40cd5。review_candidates ≥0.88 归零（305 页 46,360 对全扫）。**v11 验收（36 题真模型）：库内引用精确率 98.2% 持平、命中率 100%、决策命中 100%、自洽 100%、库外拒答 100%、起始页 89.3%、收敛 72.2%——去重 332→305 零质量损失**。测试 +1（test_manual_merges_rerun_is_idempotent），全仓 582 passed。
+
 ---
 
 

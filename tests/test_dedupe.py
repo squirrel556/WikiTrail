@@ -379,3 +379,25 @@ def test_unresolvable_sources_empty_when_all_resolve(tmp_path):
     conn.close()
 
     assert _unresolvable_sources(db, vault) == []
+
+
+def test_manual_merges_rerun_is_idempotent(tmp_path):
+    """W23 收尾轮：已应用的合并重跑 repair 不报错、不重复并、报告标 already_applied。"""
+    groups_path = _write_groups(tmp_path / "refined_groups.json", [
+        _g("alpha", aliases=["a1"]),
+        _g("Beta", aliases=["b1"]),
+    ])
+    manual = _manual_file(tmp_path, [{"main": "alpha", "into": ["Beta"], "reason": "同义"}])
+    D.repair(groups_path, tmp_path / "r1.json", manual_path=manual)
+    first = {g["canonical"] for g in _read(groups_path)["groups"]}
+    assert first == {"alpha"}
+
+    # 第二轮：Beta 已不存在（并进 alpha 了）→ 应静默跳过而非报错
+    report = D.repair(groups_path, tmp_path / "r2.json", manual_path=manual, force=True)
+    second = {g["canonical"] for g in _read(groups_path)["groups"]}
+    assert second == {"alpha"}
+    item = report["manual_merges"]["groups"][0]
+    assert item["already_applied"] is True and item["into"] == []
+    # 账本不追加重复记录（第二轮不新增 manual 痕迹）
+    ledger = _read(groups_path)["merges"]
+    assert sum(1 for m in ledger if str(m.get("reason", "")).startswith("manual:")) == 1
