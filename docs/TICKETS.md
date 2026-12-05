@@ -1849,6 +1849,25 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 
 **收尾轮（m09899 七步，2026-12-03 晚）**：配置追加两组人工合并（子空间←表示子空间 0.9111、labeler←标注者 0.8881）；repair 重跑前先补幂等（主词在且被并词全不在 → already_applied 空转，重跑不再报 missing_into）。真跑 307→305 组、人工合并 5 组（前 3 组空转）、共享别名 0。正文迁移：子空间 points 4 / labeler points 2 保留（pre_w23 备份里这 4 页 summary 全空，迁移取主词已有正文）。重建（驱动脚本模式）305 页、断链 0、blocks 84、综述 140、_norm 重复 0、alias 509 行 0 冲突。清理：真删 19 个文件（17 个被并页旧拼写 + 概念/Python.md + 概念/Java.md），**6 个 W17 unknown 孤儿按用户指令保留**（概念/Dot.md、概念/Process.md、概念/Stress.md、概念/子层.md、实体/huashu.md、实体/Issue.md——组早已不在 refined_groups，开头内容已单独报告）。npz 重编 digest ec8cf2f9cda40cd5。review_candidates ≥0.88 归零（305 页 46,360 对全扫）。**v11 验收（36 题真模型）：库内引用精确率 98.2% 持平、命中率 100%、决策命中 100%、自洽 100%、库外拒答 100%、起始页 89.3%、收敛 72.2%——去重 332→305 零质量损失**。测试 +1（test_manual_merges_rerun_is_idempotent），全仓 582 passed。
 
+
+## W24 · 精筛同义词预扫（✅ 已完成 2026-12-04，V2 整改第 25 票）
+
+**票源**：任务书 docs/W24-SYNONYM-SCAN-PROMPT.md。W23 根治了字面重复页，但同义词/跨语言变体（子空间/表示子空间、LLM/大语言模型）靠 merge_by_alias 的别名链连不起来——精筛 20 词/批的分批边界让两词各自建页、互不知晓。本票在归并前用向量预扫出候选对、送模型判同义，same=true 互写 aliases 让 merge_by_alias 自然连成一组。判断权在模型、执行权在归并代码、预扫缺省关闭。
+
+**改动（3 文件 + 任务书入库）**：
+
+1. **kb_ingest/synonym_scan.py（新）**：SYNONYM_PROMPT（任务书原文：同义/简称全称/中英对应算 same；编码器 vs 解码器、投影矩阵 vs 矩阵、Claude vs Anthropic 这类相关不同/特例/产品 vs 公司不算）；candidate_pairs 复用 kb_retrieval/vectors.page_encoding_text 编码 + np 余弦矩阵，排除 _norm 相同与已互链对；_judge_batch 每批 10 对送决策模型（缺对记 same=False 宁漏勿错合，不重试烧 token）；same=true 互写 aliases；报告 data/synonym_scan_report.json（候选数/判 same/应用数/token）。
+2. **kb_ingest/build.py**：build() 加 synonym_scan=False 参数，精筛+补偿之后、merge_by_alias 之前调用；CLI 加 --synonym-scan 缺省关；can_reuse 复用路径不扫（组没变）。
+3. **tests/test_synonym_scan.py（新 7 条）**：阈值筛选、_norm 排除、已互链跳过、same=true 经 merge_by_alias 合成一组、same=false 各自成页、不带旗标行为与现状一致、扫描不写 refined_groups.json。
+
+**阈值标定（0.80 → 0.75，有实测依据）**：任务书默认 0.80，但剥别名受控实验里真同义对 大语言模型|LLM = 0.7814（0.80 之下 → 0 候选 → 漏抓 → 归并后分家）；非同义近邻注意力|Transformer 0.6706。0.75-0.80 之间是干净分离带：0.75 恰好抓回该对且零误报。手写平行定义探针 LLM|大语言模型=0.8134（精筛模型真实产出的定义相似度更低，跨语言同义对普遍落在 0.75-0.85）。**DEFAULT_THRESHOLD 定为 0.75**。
+
+**验收 A（当前库 305 组真跑）**：5 候选对 → 2 same（训练↔training 0.8225 中英对应、DSH↔Harness 0.8114 缩写全称），3 False 全判对（SFT|监督、单头|head、编码器|解码器——反例按 prompt 判不合）。互写 2 对、零误伤。token 1541（预估 750，推理输出超估 5 倍，W22 同款现象）。
+
+**验收 B（小库跨批次场景）**：v1-v8 迭代发现——真实小库里精筛模型总会自己把显眼缩写写进 aliases（v4/v7 的 LLM 都被批次内判成 大语言模型 别名），跨批次独立成页的前提很难自然出现；决定性实验复跑又遭网关抖动（批次 2 失败、LLM 从未独立成页）。改用标定探针留下的剥别名 15 组快照做受控验证：0.75 候选恰好 1 对（大语言模型|LLM 0.7814）→ 模型判 same=True（「LLM 是 Large Language Model 的英文缩写」）→ 归并 15→14 同页 ✅。0.80 同快照 0 候选（漏抓实锤）。**机制端到端证实**。
+
+**已知边界**：① 预扫只解决「两词都成页但无别名链」的形态；精筛模型自己写显眼别名时预扫无事可做（幂等跳过，属正常）；② 决定性实验的复跑对网关稳定性敏感，受控快照验证是更可靠的证据形态；③ 同义词判定仍可能漏（0.75 以下的中英对）或误（0.75-0.80 的相关对）——候选对进模型审，模型是最终判断者，预扫只供先验；④ merges 账本 10 个重复 main + 1 条 W20 旧形状记录未清洗（W23 遗留）；⑤ 6 个 W17 unknown 孤儿文件保留（W23 收尾轮用户指令）。
+
 ---
 
 

@@ -44,6 +44,7 @@ from kb_ingest.domains import DOMAINS, effective_domain, label_of, list_domains
 from kb_ingest.generate import generate_pages
 from kb_ingest.index_table import DEFAULT_DB, build_index
 from kb_ingest.refine import compensate_failed, merge_by_alias, refine_terms
+from kb_ingest.synonym_scan import scan_synonyms
 from kb_ingest.render import fill_group_sources, render
 from kb_ingest.schema import RefinedGroup, WikiPage
 from kb_parser import parse_markdown
@@ -357,6 +358,7 @@ def build(
     work_dir: Path = DEFAULT_WORK_DIR,
     categories: list[str] | None = None,
     domain_note: str = "",
+    synonym_scan: bool = False,
     progress=print,
 ) -> BuildStats:
     """跑完整条建库链，返回统计。
@@ -372,7 +374,8 @@ def build(
     参数 work_dir：中间产物目录（默认项目内 data/）；
     参数 categories：知识库领域类目 id（W22，可多选）；None 表示没在命令行给，
         此时复用 <wiki_out>/domain.json，再没有就按无领域跑；
-    参数 domain_note：领域补充描述（与 categories 一起登记并落盘）。
+    参数 domain_note：领域补充描述（与 categories 一起登记并落盘）；
+    参数 synonym_scan：精筛后、归并前跑同义词预扫（W24，缺省关）。
     """
     stats = BuildStats()
     t0 = time.time()
@@ -453,6 +456,12 @@ def build(
                              f"（清单 data/refine_failed_still.jsonl）")
             else:
                 progress("      已跳过补偿：失败批的词本轮建库缺失（不算静默，账已在上行）")
+
+        # ---------- W24：同义词预扫（缺省关；--synonym-scan 才跑） ----------
+        # 放在归并前：same=true 的对互写 aliases，由 merge_by_alias 自然执行合并。
+        # 只扫本轮精筛产物（can_reuse 复用路径不重扫——组没变，报告还在）。
+        if synonym_scan:
+            scan_synonyms(kept, progress=progress)
 
         # ---------- 归并 ----------
         groups, merges = merge_by_alias(kept)
@@ -610,6 +619,9 @@ def main(argv: list[str] | None = None) -> int:
                              "可选：" + "、".join(DOMAINS))
     parser.add_argument("--domain-note", default="",
                         help="领域补充描述（如「LLM/Agent 应用开发笔记，偏工程实践」）")
+    # W24：跨批次同义词预扫（默认关，不破坏现有行为）。
+    parser.add_argument("--synonym-scan", dest="synonym_scan", action="store_true", default=False,
+                        help="精筛后归并前，向量预扫候选对送模型判同义（默认关）")
     args = parser.parse_args(argv)
 
     src = Path(args.source)
@@ -629,7 +641,8 @@ def main(argv: list[str] | None = None) -> int:
 
     build(src, out, rebuild=args.rebuild, limit=args.limit, yes=args.yes,
           with_bodies=args.with_bodies, db_path=Path(args.db), work_dir=Path(args.work_dir),
-          categories=categories, domain_note=args.domain_note)
+          categories=categories, domain_note=args.domain_note,
+          synonym_scan=args.synonym_scan)
     return 0
 
 
