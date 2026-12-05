@@ -92,6 +92,28 @@ FAILED_LOG = Path("data/refine_failed.jsonl")
 COMPENSATION_BATCH_SIZE = 10
 COMPENSATION_LOG = Path("data/refine_failed_still.jsonl")
 
+# ============== W25：规则层（确定性垃圾词，命中即 reject，不送模型）==============
+# 用户原则「不是不删，是不全删」：规则层只拦「确定是垃圾」的（纯数字/符号、
+# 单字符、占位符），不拦「可能是噪音」的——宁可漏，不可错杀。噪音页的
+# 语义判定仍归模型（noise_audit / 精筛），这一层只是把显然无语义的词
+# 提前挡掉，省 token 也省一次误判。
+import re as _re
+
+RULE_REJECT_PATTERNS = [
+    _re.compile(r"^[\d\W_]+$"),            # 纯数字/符号/下划线（无任何字母或汉字）
+    _re.compile(r"^[a-zA-Z0-9]$"),      # ASCII 单字符（中文单字是合法词，留给模型判断）
+    _re.compile(r"^(xxx|xxx+|某某|示例|张三|李四|王五|某某某|示例词|占位)$"),  # 占位符
+]
+
+
+def rule_reject(term: str) -> bool:
+    """确定性垃圾词判定：命中返回 True（不建页），词不属于本层则返回 False。"""
+    word = (term or "").strip()
+    if not word:
+        return True
+    return any(p.match(word) for p in RULE_REJECT_PATTERNS)
+
+
 # ============== 提示词（阶段一：精筛）==============
 # 写死在代码里而不是外部文件：提示词和 RefinedGroup 的字段是一体的，
 # 改字段不同步改提示词就会出问题，放在一起才不会漏。
@@ -280,6 +302,7 @@ class RefineStats:
     output_tokens: int = 0
     elapsed_s: float = 0.0
     failed_terms: int = 0
+    rule_rejected: int = 0   # W25：规则层拦下的确定性垃圾词数
     failures: list = field(default_factory=list)
 
 
@@ -461,10 +484,19 @@ def refine_terms(
         cfg = load_llm_config()
 
     items = list(terms.items())
+    # W25 规则层：确定性垃圾词（纯数字/符号、单字符、占位符）不送模型——
+    # 省一次误判与 token；宁可漏不可错杀，噪音的语义判定仍归模型。
+    rule_dropped = [(t, c) for t, c in items if rule_reject(t)]
+    items = [(t, c) for t, c in items if not rule_reject(t)]
     batches = [items[i:i + batch_size] for i in range(0, len(items), batch_size)]
 
     kept: dict[str, RefinedGroup] = {}
     stats = RefineStats()
+    stats.rule_rejected = len(rule_dropped)
+    if rule_dropped and progress:
+        print(f"  规则层拦下 {len(rule_dropped)} 个确定性垃圾词："
+              f"{'、'.join(t for t, _ in rule_dropped[:10])}"
+              f"{' …' if len(rule_dropped) > 10 else ''}")
     t0 = time.time()
 
     for idx, batch in enumerate(batches, 1):

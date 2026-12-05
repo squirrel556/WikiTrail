@@ -192,3 +192,41 @@ def test_answer_passes_text_limit_to_citation():
     ev_dicts = [dict(_evidence(1)[0], text="乙" * 1000)]
     r = answer("问题", ev_dicts, llm=_fake_llm_action, text_limit=600)
     assert r.citations[0]["text"] == "乙" * 600
+
+
+# ---------------- W25：拒答句漏引用编号的代码兜底（A07 型抖动） ----------------
+
+def test_refusal_missing_citation_gets_fallback():
+    """W25：模型拒答但漏了 [n]——有可引用证据时自动补 [1] 重走校验。
+
+    v11 评测 A07 实锤：拒答句一个编号都没有 → citation_total=0 整题判零，
+    而检索/导航/证据覆盖全正常。兜底只补编号不改正文。
+    """
+    def refuse_no_cite(*a, **k):
+        return {"action": "answer", "answer": "知识库未找到足够依据：证据未出现该内容",
+                "used_evidence": [], "insufficient": True}
+    r = answer("问题", _evidence(1, 2), llm=refuse_no_cite)
+    assert r.insufficient is True                    # 仍是拒答
+    assert len(r.citations) == 1                      # 但引用不再是空
+    assert r.citations[0]["rel_path"] == "笔记/第1篇.md"
+    assert "[1]" in r.text                            # 句尾带上了编号
+    assert r.no_valid_citation is False
+
+
+def test_refusal_with_summary_only_no_fallback():
+    """只有综述证据（不可引用）时拒答，不触发兜底——没有可引用的 n。"""
+    def refuse_no_cite(*a, **k):
+        return {"action": "answer", "answer": "知识库未找到足够依据",
+                "used_evidence": [], "insufficient": True}
+    summary_only = [dict(_evidence(1)[0], source="wiki-summary")]
+    r = answer("问题", summary_only, llm=refuse_no_cite)
+    assert r.insufficient is True
+    assert r.citations == []                          # 综述不可引用，保持空
+    assert "[1]" not in r.text
+
+
+def test_normal_answer_unaffected_by_fallback():
+    """正常作答（有引用、不声明不足）不经过兜底路径。"""
+    r = answer("问题", _evidence(1), llm=_fake_llm_action)
+    assert r.text == "基于证据的结论。[1]"              # 原文未被追加
+    assert r.insufficient is False

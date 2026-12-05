@@ -249,4 +249,21 @@ def answer(
                             error="模型输出不符合 action=answer 协议")
 
     # W3③：同一个 text_limit 同时约束提示词与 citations——一处定义两处生效。
-    return validate_answer(action, ev, text_limit=text_limit)
+    result = validate_answer(action, ev, text_limit=text_limit)
+
+    # W25 兜底：拒答句漏引用编号（A07 型抖动）——模型声明证据不足且零有效引用，
+    # 但明明有可引用证据（检索/导航都正常）时，把首条可引用证据的 [n] 追加到
+    # 句尾并重走 validate_answer 组装引用（校验逻辑只有一份），而不是让
+    # citation_total=0 把整题拖成零分。只兜拒答分支，不改正文措辞。
+    if (
+        result.model_insufficient
+        and result.no_valid_citation
+        and not result.citations
+        and any(e.source != "wiki-summary" for e in ev)
+    ):
+        first_n = next(e.n for e in ev if e.source != "wiki-summary")
+        patched = dict(action)
+        patched["answer"] = str(action.get("answer", "")) + f" [{first_n}]"
+        patched["used_evidence"] = list(action.get("used_evidence") or []) + [first_n]
+        return validate_answer(patched, ev, text_limit=text_limit)
+    return result

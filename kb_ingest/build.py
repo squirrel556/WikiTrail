@@ -461,7 +461,20 @@ def build(
         # 放在归并前：same=true 的对互写 aliases，由 merge_by_alias 自然执行合并。
         # 只扫本轮精筛产物（can_reuse 复用路径不重扫——组没变，报告还在）。
         if synonym_scan:
-            scan_synonyms(kept, progress=progress)
+            scan_summary = scan_synonyms(kept, progress=progress)
+            # W24 落盘补丁：预扫互写的 aliases 只在内存里，归并的写盘点写的是
+            # merge 之后的 groups——kept 中间态不落盘的话，后续 can_reuse 复用
+            # 路径（不重扫）拿到的 refined_groups.json 永远是预扫前的旧别名，
+            # 报告 applied>0 而盘上无痕迹（验收脚本单独跑 scan 时踩过这个坑）。
+            # 这里写回的是预扫后、归并前的中间态：merges 用 pre_scan 标记与归并
+            # 账本区分；.tmp+replace 原子写盘与归并段同一防御（并发读者防半份）。
+            groups_file.parent.mkdir(parents=True, exist_ok=True)
+            _tmp_pre = groups_file.with_name(groups_file.name + ".tmp")
+            _tmp_pre.write_text(json.dumps(
+                {"count": len(kept), "merges": [{"pre_scan": True, "applied": scan_summary["applied"]}],
+                 "groups": [g.model_dump() for g in kept.values()]},
+                ensure_ascii=False, indent=2), encoding="utf-8")
+            _tmp_pre.replace(groups_file)
 
         # ---------- 归并 ----------
         groups, merges = merge_by_alias(kept)

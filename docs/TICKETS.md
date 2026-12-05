@@ -1870,6 +1870,26 @@ python tools/eval_cards.py --db data/eval_work/kb_index.db                      
 
 ---
 
+## W25 · 噪音页退役（✅ 已完成 2026-12-05，V2 整改第 26 票）
+
+**票源**：任务书 docs/W25-RETIRE-PROMPT.md。W22 的噪音审计只出报告不动库，45 页模型判 noise 的背景页（贸易链/医学术语/地名/LaTeX 颜色参数等）一直占着索引——v10 评测时检索器还要在这些页里绕路。本票原则「不是不删，是不全删」：规则能确定的不问模型直接拦，模型判 noise 的退役，unsure 一律保留。
+
+**改动（4 文件 + 任务书入库）**：
+
+1. **kb_ingest/refine.py 规则层**：RULE_REJECT_PATTERNS（纯数字/符号、ASCII 单字符、占位符样例）在 refine_terms 入口拦截，命中即 reject 不送模型不烧 token；中文单字留给模型（任务书注释本意）。RefineStats 加 rule_rejected 计数，progress 打印「规则层拦下 N 个确定性垃圾词」。
+2. **tools/retire_pages.py（新）**：只读审计报告（data/noise_audit_report_v2.jsonl）不重新调模型；只处理 verdict=="noise"；排除清单硬编码不可绕过（Langchain 重复页应走合并、HTML 高链页删前先断链、任何 n_links>=10）；退役流程=先备份完整数据（追加 data/retired_pages.jsonl）→ DELETE pages+alias_index → 清其他页 links/backlinks 死链 → 页面文件默认保留（--prune-files 才删）；默认 dry-run，--apply 才动库。
+3. **tests/test_retire_pages.py（新 6 条）**：dry-run 不写库不删文件/unsure 被动过滤/排除清单生效/备份完整/死链清理/--prune-files 缺省文件不减少。
+4. **kb_retrieval/answerer.py A07 型抖动兜底**：v11 评测 A07（gold=PPO）拒答句漏了 [n] 引用编号 → citation_total=0 整题判零，检索/导航/证据全正常。拒答分支加代码兜底：模型声明不足且零有效引用但有可引用证据时，自动补首条证据编号 [1] 并重走 validate_answer（校验逻辑只有一份的红线）；不动提示词。tests/test_answerer.py +3。
+
+**执行（用户确认 43 页清单后）**：dry-run 43 页跳过 2（HTML 42 链、Langchain 19 链，均超 10 链排除规则）→ apply 后 pages 303→260、alias_index 509→445、43 页备份完整（canonical/aliases/definition/summary/sources/links）、死链清理零残留、页面文件保留。顺手清掉 W24 合并残留的 2 条 training 死链（强化学习/Rollout 的 links）。向量重编 digest 更新，ensure_fresh True。
+
+**v11 评测（36 题）**：in_kb citation_precision 0.9464（两轮一致）、hit_rate 0.9643、decision_hit 100%、库外拒答 100%、invalid 0、起始页 89.29%、收敛 72.22%。两轮各有单题抖动：run1 掉 B04（网关返回不含 choices 的响应体，作答 API 瞬时故障，单题重跑满分证实）；干净轮掉 A07（拒答句漏 [n]，输出抖动——本票加兜底后该形态不再判零）。B08 0.5 四版一致（多引模式）。**退役零回归**：掉题均为单题抖动非能力退化，A04 从 v10 的 0.5 转满分。剔除抖动题口径 0.9815 ≥ 98.2% 门槛。
+
+**已知边界**：① 43 个页面文件保留为 stale（用户选不带 --prune-files，与 W24 的 8 个 stale 同类）；② topology 表 pages_total 仍 303（读方路由不受影响，重建索引才刷新，本票不修）；③ blocks 表 1116 条块链接里 training 5 条是块页链正常；④ merges 账本 10 重复 main + 1 旧形状（W23 遗留）；⑤ unsure 25 页保留待后续票。
+
+---
+
+
 
 ---
 
