@@ -1,0 +1,192 @@
+<svg width="1680" height="1180" viewBox="0 0 1680 1180" xmlns="http://www.w3.org/2000/svg" font-family="'Times New Roman','SimSun','Microsoft YaHei',serif">
+  <defs>
+    <marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+      <path d="M0,0 L8,3 L0,6 Z" fill="#1a1a1a"/>
+    </marker>
+    <marker id="arrr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+      <path d="M0,0 L8,3 L0,6 Z" fill="#b91c1c"/>
+    </marker>
+  </defs>
+
+  <rect width="1680" height="1180" fill="#ffffff"/>
+
+  <!-- ===== 标题 ===== -->
+  <text x="840" y="52" text-anchor="middle" font-size="30" font-weight="bold" fill="#111">WikiTrail 系统架构</text>
+  <text x="840" y="84" text-anchor="middle" font-size="15" fill="#555">沿枢纽页导航，证据回原文行号；枢纽页仅作路标，不作证据</text>
+
+  <!-- ===== 区域框 ===== -->
+  <rect x="40" y="110" width="620" height="640" fill="none" stroke="#999" stroke-width="1" stroke-dasharray="6 4" rx="4"/>
+  <text x="350" y="136" text-anchor="middle" font-size="17" font-weight="bold" fill="#333">建库阶段（离线，一次性）</text>
+
+  <rect x="1020" y="110" width="620" height="760" fill="none" stroke="#999" stroke-width="1" stroke-dasharray="6 4" rx="4"/>
+  <text x="1330" y="136" text-anchor="middle" font-size="17" font-weight="bold" fill="#333">检索阶段（在线，每次查询）</text>
+
+  <!-- ===== 左：建库 ===== -->
+  <!-- 源笔记 -->
+  <rect x="80" y="170" width="180" height="76" fill="#f5f5f5" stroke="#333" stroke-width="1.2"/>
+  <text x="170" y="200" text-anchor="middle" font-size="16" fill="#111">Obsidian 笔记</text>
+  <text x="170" y="222" text-anchor="middle" font-size="12" fill="#555">Markdown（只读）</text>
+  <text x="170" y="238" text-anchor="middle" font-size="12" fill="#b91c1c">SHA-256 前后校验</text>
+
+  <!-- 候选词抽取 -->
+  <rect x="330" y="170" width="290" height="76" fill="#fafafa" stroke="#333" stroke-width="1.2"/>
+  <text x="475" y="198" text-anchor="middle" font-size="16" fill="#111">① 候选词抽取</text>
+  <text x="475" y="220" text-anchor="middle" font-size="12.5" fill="#555">jieba.posseg 词性过滤（仅名词）</text>
+  <text x="475" y="238" text-anchor="middle" font-size="12.5" fill="#555">+ 无监督新词发现，合并取并集</text>
+  <line x1="260" y1="208" x2="324" y2="208" stroke="#1a1a1a" stroke-width="1.2" marker-end="url(#arr)"/>
+
+  <!-- LLM 精筛 -->
+  <rect x="330" y="276" width="290" height="92" fill="#fafafa" stroke="#333" stroke-width="1.2"/>
+  <text x="475" y="302" text-anchor="middle" font-size="16" fill="#111">② LLM 精筛（keep / reject）</text>
+  <text x="475" y="324" text-anchor="middle" font-size="12.5" fill="#555">决策模型，20 词/批，失败批补偿重判</text>
+  <text x="475" y="342" text-anchor="middle" font-size="12.5" fill="#555">领域先验注入：核心词 / 顺带提及判定</text>
+  <text x="475" y="360" text-anchor="middle" font-size="12.5" fill="#555">单源低链不拒（数据类信息只出现一次）</text>
+  <line x1="475" y1="246" x2="475" y2="270" stroke="#1a1a1a" stroke-width="1.2" marker-end="url(#arr)"/>
+
+  <!-- 归并 -->
+  <rect x="330" y="398" width="290" height="76" fill="#fafafa" stroke="#333" stroke-width="1.2"/>
+  <text x="475" y="424" text-anchor="middle" font-size="16" fill="#111">③ 同义归并</text>
+  <text x="475" y="446" text-anchor="middle" font-size="12.5" fill="#555">并查集：字面归一 + 别名互指</text>
+  <text x="475" y="464" text-anchor="middle" font-size="12.5" fill="#555">主词选取 + 重复页唯一性断言</text>
+  <line x1="475" y1="368" x2="475" y2="392" stroke="#1a1a1a" stroke-width="1.2" marker-end="url(#arr)"/>
+
+  <!-- 正文生成 -->
+  <rect x="330" y="504" width="290" height="76" fill="#fafafa" stroke="#333" stroke-width="1.2"/>
+  <text x="475" y="530" text-anchor="middle" font-size="16" fill="#111">④ 枢纽页正文生成</text>
+  <text x="475" y="552" text-anchor="middle" font-size="12.5" fill="#555">LLM：定义句（15–40 字）+ 要点</text>
+  <text x="475" y="570" text-anchor="middle" font-size="12.5" fill="#555">+ 链接说明；≥2 来源才生成</text>
+  <line x1="475" y1="490" x2="475" y2="498" stroke="#1a1a1a" stroke-width="1.2" marker-end="url(#arr)"/>
+
+  <!-- 渲染 -->
+  <rect x="330" y="610" width="290" height="58" fill="#fafafa" stroke="#333" stroke-width="1.2"/>
+  <text x="475" y="634" text-anchor="middle" font-size="16" fill="#111">⑤ 渲染 Markdown + 双链</text>
+  <text x="475" y="654" text-anchor="middle" font-size="12.5" fill="#555">知识页 ↔ 枢纽页强制互链</text>
+  <line x1="475" y1="596" x2="475" y2="604" stroke="#1a1a1a" stroke-width="1.2" marker-end="url(#arr)"/>
+
+  <!-- 索引写入 -->
+  <rect x="330" y="698" width="290" height="42" fill="#fafafa" stroke="#333" stroke-width="1.2"/>
+  <text x="475" y="725" text-anchor="middle" font-size="16" fill="#111">⑥ 写入索引</text>
+  <line x1="475" y1="684" x2="475" y2="692" stroke="#1a1a1a" stroke-width="1.2" marker-end="url(#arr)"/>
+
+  <!-- ===== 存储层（中间） ===== -->
+  <rect x="730" y="300" width="230" height="330" fill="#f0f0f0" stroke="#333" stroke-width="1.4"/>
+  <text x="845" y="330" text-anchor="middle" font-size="17" font-weight="bold" fill="#111">索引库（SQLite）</text>
+  <line x1="750" y1="345" x2="940" y2="345" stroke="#999" stroke-width="1"/>
+
+  <text x="750" y="374" font-size="13.5" fill="#111" font-weight="bold">pages</text>
+  <text x="750" y="394" font-size="11.5" fill="#555">页面正名 / 定义 / 综述</text>
+  <text x="750" y="410" font-size="11.5" fill="#555">别名 / 出链 / 反链 / 来源</text>
+
+  <text x="750" y="442" font-size="13.5" fill="#111" font-weight="bold">alias_index</text>
+  <text x="750" y="462" font-size="11.5" fill="#555">归一别名 → 页面映射</text>
+
+  <text x="750" y="494" font-size="13.5" fill="#111" font-weight="bold">blocks</text>
+  <text x="750" y="514" font-size="11.5" fill="#555">原文块 → 文件:起止行号</text>
+
+  <text x="750" y="546" font-size="13.5" fill="#111" font-weight="bold">topology</text>
+  <text x="750" y="566" font-size="11.5" fill="#555">出链总数 / 正文覆盖率</text>
+  <text x="750" y="590" font-size="11.5" fill="#555">（有拓扑 → 走导航路线）</text>
+
+  <!-- 写入索引 → 索引库 -->
+  <line x1="624" y1="719" x2="726" y2="700" stroke="#1a1a1a" stroke-width="1.2" marker-end="url(#arr)"/>
+
+  <!-- 向量库 -->
+  <rect x="730" y="660" width="230" height="90" fill="#f0f0f0" stroke="#333" stroke-width="1.4"/>
+  <text x="845" y="688" text-anchor="middle" font-size="15" font-weight="bold" fill="#111">实体向量（本地）</text>
+  <text x="845" y="710" text-anchor="middle" font-size="12" fill="#555">BAAI/bge-small-zh-v1.5</text>
+  <text x="845" y="728" text-anchor="middle" font-size="12" fill="#555">fastembed · ONNX · CPU 推理</text>
+  <line x1="845" y1="634" x2="845" y2="654" stroke="#1a1a1a" stroke-width="1.2" marker-end="url(#arr)"/>
+  <text x="860" y="650" font-size="11" fill="#777">编码：正名+别名+综述</text>
+
+  <!-- ===== 右：检索 ===== -->
+  <!-- 起始页 -->
+  <rect x="1060" y="170" width="260" height="62" fill="#fafafa" stroke="#333" stroke-width="1.2"/>
+  <text x="1190" y="196" text-anchor="middle" font-size="15" fill="#111">起始页选择</text>
+  <text x="1190" y="218" text-anchor="middle" font-size="12" fill="#555">别名表 / 向量近邻 / 原文兜底</text>
+
+  <!-- Wiki 线 -->
+  <text x="1360" y="164" font-size="14" fill="#333" font-weight="bold">Wiki 线（导航）</text>
+  <rect x="1355" y="176" width="260" height="86" fill="#fafafa" stroke="#333" stroke-width="1.2"/>
+  <text x="1485" y="200" text-anchor="middle" font-size="15" fill="#111">多跳导航（决策模型）</text>
+  <text x="1485" y="222" text-anchor="middle" font-size="12" fill="#555">DAG 三问：证据够否 / 值得跳否</text>
+  <text x="1485" y="240" text-anchor="middle" font-size="12" fill="#555">/ 下一跳读哪几页</text>
+  <text x="1485" y="257" text-anchor="middle" font-size="12" fill="#555">max_hops=3 · max_pages=8</text>
+  <line x1="1325" y1="203" x2="1350" y2="208" stroke="#1a1a1a" stroke-width="1.2" marker-end="url(#arr)"/>
+
+  <!-- RAG 线 -->
+  <text x="1360" y="300" font-size="14" fill="#333" font-weight="bold">RAG 线（原文直接检索）</text>
+  <rect x="1355" y="312" width="260" height="118" fill="#fafafa" stroke="#333" stroke-width="1.2"/>
+  <text x="1485" y="336" text-anchor="middle" font-size="15" fill="#111">四路直接召回</text>
+  <text x="1485" y="358" text-anchor="middle" font-size="12" fill="#555">FTS5 BM25 分词 / 原文精确子串</text>
+  <text x="1485" y="376" text-anchor="middle" font-size="12" fill="#555">/ 标题文件名 / [[别名]]</text>
+  <text x="1485" y="398" text-anchor="middle" font-size="12" fill="#555">重排：bge-reranker-v2-m3-int8</text>
+  <text x="1485" y="416" text-anchor="middle" font-size="12" fill="#555">章节回补（small-to-big）</text>
+
+  <!-- 从起始页分两路 -->
+  <path d="M 1320 203 C 1340 203, 1345 218, 1350 218" stroke="#1a1a1a" stroke-width="1.2" fill="none" marker-end="url(#arr)"/>
+  <path d="M 1190 232 L 1190 371 L 1350 371" stroke="#1a1a1a" stroke-width="1.2" fill="none" marker-end="url(#arr)"/>
+
+  <!-- 证据组装 -->
+  <rect x="1355" y="470" width="260" height="86" fill="#fafafa" stroke="#333" stroke-width="1.2"/>
+  <text x="1485" y="496" text-anchor="middle" font-size="15" fill="#111">证据组装</text>
+  <text x="1485" y="518" text-anchor="middle" font-size="12" fill="#555">从 blocks 取原文片段</text>
+  <text x="1485" y="536" text-anchor="middle" font-size="12" fill="#555">标注 文件:起止行号</text>
+  <text x="1485" y="552" text-anchor="middle" font-size="12" fill="#b91c1c">枢纽页综述仅定位，不编号</text>
+  <line x1="1485" y1="262" x2="1485" y2="464" stroke="#1a1a1a" stroke-width="1.2" marker-end="url(#arr)"/>
+  <line x1="1485" y1="430" x2="1485" y2="464" stroke="#1a1a1a" stroke-width="1.2" marker-end="url(#arr)"/>
+
+  <!-- 答案生成 -->
+  <rect x="1355" y="586" width="260" height="62" fill="#fafafa" stroke="#333" stroke-width="1.2"/>
+  <text x="1485" y="612" text-anchor="middle" font-size="15" fill="#111">答案生成</text>
+  <text x="1485" y="634" text-anchor="middle" font-size="12" fill="#555">回答模型（默认 DeepSeek）</text>
+  <line x1="1485" y1="556" x2="1485" y2="580" stroke="#1a1a1a" stroke-width="1.2" marker-end="url(#arr)"/>
+
+  <!-- 输出 -->
+  <rect x="1355" y="678" width="260" height="62" fill="#f5f5f5" stroke="#333" stroke-width="1.4"/>
+  <text x="1485" y="704" text-anchor="middle" font-size="15" font-weight="bold" fill="#111">带引用的回答</text>
+  <text x="1485" y="726" text-anchor="middle" font-size="12" fill="#555">每条引用可反查原文行号 [1][2][3]</text>
+  <line x1="1485" y1="648" x2="1485" y2="672" stroke="#1a1a1a" stroke-width="1.2" marker-end="url(#arr)"/>
+
+  <!-- 右侧：读索引 -->
+  <line x1="964" y1="420" x2="1050" y2="300" stroke="#1a1a1a" stroke-width="1.2" marker-end="url(#arr)"/>
+  <text x="1002" y="330" font-size="11.5" fill="#555" transform="rotate(-30 1002 330)">读 pages / alias_index</text>
+
+  <!-- 关键约束（红色，少量） -->
+  <path d="M 962 560 C 1010 560, 1030 520, 1046 500" stroke="#b91c1c" stroke-width="1.3" stroke-dasharray="6 5" fill="none"/>
+  <circle cx="1014" cy="544" r="13" fill="#fff" stroke="#b91c1c" stroke-width="1.6"/>
+  <line x1="1006" y1="536" x2="1022" y2="552" stroke="#b91c1c" stroke-width="2.2"/>
+  <line x1="1022" y1="536" x2="1006" y2="552" stroke="#b91c1c" stroke-width="2.2"/>
+  <text x="1030" y="590" font-size="12" fill="#b91c1c" font-weight="bold">枢纽页不进</text>
+  <text x="1030" y="606" font-size="12" fill="#b91c1c" font-weight="bold">证据链</text>
+
+  <!-- ===== RAG 线数据来源 ===== -->
+  <text x="730" y="790" font-size="12.5" fill="#555">RAG 线直接读原文库（chunks / chunks_fts），不经过枢纽页。</text>
+
+  <!-- ===== 底部：评测 ===== -->
+  <rect x="40" y="800" width="620" height="150" fill="#fafafa" stroke="#333" stroke-width="1.2"/>
+  <text x="60" y="830" font-size="16" font-weight="bold" fill="#111">评测方法</text>
+  <text x="60" y="858" font-size="13" fill="#333">· 36 道题分两桶：库内 28 题 / 库外 8 题</text>
+  <text x="60" y="882" font-size="13" fill="#333">· 库内用引用精确率（逐条引用是否落在 gold 内）</text>
+  <text x="60" y="906" font-size="13" fill="#333">· 库外用正确拒答率；两桶分母分开，不混算</text>
+  <text x="60" y="932" font-size="13" fill="#333">· v2→v9 每版一次对照，单变量归因</text>
+
+  <rect x="700" y="800" width="400" height="150" fill="#fafafa" stroke="#333" stroke-width="1.2"/>
+  <text x="720" y="830" font-size="16" font-weight="bold" fill="#111">实测结果（navigator 引擎）</text>
+  <text x="720" y="858" font-size="13" fill="#333">库内引用精确率　　</text><text x="890" y="858" font-size="13" font-weight="bold" fill="#111">98.21%</text><text x="946" y="858" font-size="13" fill="#333">（28 题）</text>
+  <text x="720" y="882" font-size="13" fill="#333">引用命中率　　　　100%</text>
+  <text x="720" y="906" font-size="13" fill="#333">无效引用率　　　　0</text>
+  <text x="720" y="930" font-size="13" fill="#333">库外正确拒答　　　100%（8 题）</text>
+
+  <rect x="1140" y="800" width="500" height="150" fill="#fafafa" stroke="#333" stroke-width="1.2"/>
+  <text x="1160" y="830" font-size="16" font-weight="bold" fill="#111">技术栈</text>
+  <text x="1160" y="858" font-size="13" fill="#333">分词：jieba.posseg　索引：SQLite（FTS5 / BM25）</text>
+  <text x="1160" y="882" font-size="13" fill="#333">嵌入：BAAI/bge-small-zh-v1.5（fastembed ONNX）</text>
+  <text x="1160" y="906" font-size="13" fill="#333">重排：bge-reranker-v2-m3-int8（570MB, int8）</text>
+  <text x="1160" y="930" font-size="13" fill="#333">模型：决策模型（systemone 协议）+ 回答模型（OpenAI 兼容）</text>
+
+  <!-- 图注 -->
+  <line x1="40" y1="990" x2="1640" y2="990" stroke="#ccc" stroke-width="1"/>
+  <text x="40" y="1016" font-size="12" fill="#666">图 1　WikiTrail 架构总览。建库阶段一次性离线完成；检索阶段每条查询执行。决策模型在导航中承担三态判断（证据是否充分 / 是否值得继续 / 下一跳选页），</text>
+  <text x="40" y="1036" font-size="12" fill="#666">而非一次性打分排序。证据始终取自原文块并标注行号，枢纽页综述只作定位参考、不参与引用编号。</text>
+  <text x="40" y="1062" font-size="12" fill="#666">红线约束：① 源笔记只读（SHA-256 前后比对）；② 枢纽页不作证据；③ 每条引用可反查到原文文件与行号。</text>
+</svg>
